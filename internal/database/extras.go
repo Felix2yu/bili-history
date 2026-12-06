@@ -129,6 +129,9 @@ CREATE TABLE IF NOT EXISTS favorites_content (
 );
 CREATE INDEX IF NOT EXISTS idx_fc_media_id ON favorites_content(media_id);
 CREATE INDEX IF NOT EXISTS idx_fc_bvid ON favorites_content(bvid);
+-- content_id 是收藏内容真正的视频 ID（bvid 列在采集数据里常为空），
+-- 批量查收藏状态按它匹配，必须有索引否则每次都是全表扫描。
+CREATE INDEX IF NOT EXISTS idx_fc_content_id ON favorites_content(content_id);
 `
 
 const likedVideosSchema = `

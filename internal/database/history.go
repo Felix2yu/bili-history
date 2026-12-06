@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,13 +16,15 @@ import (
 const historyColumns = "id, title, long_title, cover, covers, uri, oid, epid, bvid, page, cid, part, business, dt, videos, author_name, author_face, author_mid, view_at, progress, badge, show_title, duration, current, total, new_desc, is_finish, is_fav, kid, tag_name, live_status, main_category, remark, remark_time, status"
 
 type HistoryQueryParams struct {
-	Page           int
-	Size           int
-	SortOrder      int
-	TagName        string
-	MainCategory   string
-	DateRange      string
-	Business       string
+	Page         int
+	Size         int
+	SortOrder    int
+	TagName      string
+	MainCategory string
+	DateRange    string
+	Business     string
+	// Year 非空时只查该年份表（前端年份选择器用它收窄范围）。
+	Year           string
 	UseLocalImages bool
 	UseSessdata    bool
 }
@@ -67,6 +70,10 @@ func GetHistoryPage(params HistoryQueryParams) (*models.PagedResponse, []int, er
 	}
 
 	for _, year := range availableYears {
+		// 指定年份时只扫对应表，避免翻一次页把其它年份也聚合进来。
+		if params.Year != "" && strconv.Itoa(year) != params.Year {
+			continue
+		}
 		tableName := fmt.Sprintf("bilibili_history_%d", year)
 		exists, _ := db.TableExists(tableName)
 		if !exists {
@@ -984,6 +991,115 @@ func UpdateHistoryTagNames() (int64, error) {
 	return totalUpdated, nil
 }
 
+// DailyStat 是某一天（按本地时间）的观看条数与总时长。
+type DailyStat struct {
+	Count   int
+	Seconds int
+}
+
+// dailyRange 把「MMDD + 年份」换算成本地时间的半开区间 [start, end)。
+// 用区间谓词而不是 strftime(view_at)，才能吃到 view_at 索引：旧写法对列做函数
+// 运算，每次调用都是整表扫描（线上单次约 95ms，首页一次要调上百次）。
+func dailyRange(date string, year string) (int64, int64, bool) {
+	date = strings.TrimSpace(date)
+	if len(date) != 4 {
+		return 0, 0, false
+	}
+	month, errM := strconv.Atoi(date[:2])
+	day, errD := strconv.Atoi(date[2:])
+	if errM != nil || errD != nil || month < 1 || month > 12 || day < 1 || day > 31 {
+		return 0, 0, false
+	}
+	yearNum, errY := strconv.Atoi(strings.TrimSpace(year))
+	if errY != nil || yearNum < 1970 || yearNum > 9999 {
+		return 0, 0, false
+	}
+	start := time.Date(yearNum, time.Month(month), day, 0, 0, 0, 0, time.Local)
+	// 日期溢出（如 0231）会被 time.Date 归一到下月，这里按归一后的结果继续，
+	// 保证查询区间始终是"一整天"。
+	end := start.AddDate(0, 0, 1)
+	return start.Unix(), end.Unix(), true
+}
+
+// queryDailyStats 在给定区间内按天聚合，返回 MMDD → 统计值。
+func queryDailyStats(conn *sql.DB, tableName string, start, end int64) (map[string]DailyStat, error) {
+	rows, err := conn.Query(fmt.Sprintf(`
+		SELECT strftime('%%m%%d', datetime(view_at, 'unixepoch', 'localtime')) AS day,
+		       COUNT(*) AS cnt,
+		       COALESCE(SUM(CASE WHEN progress = -1 THEN duration ELSE progress END), 0) AS total_seconds
+		FROM %s
+		WHERE view_at >= ? AND view_at < ?
+		GROUP BY day
+	`, tableName), start, end)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make(map[string]DailyStat)
+	for rows.Next() {
+		var day string
+		var cnt, seconds int
+		if err := rows.Scan(&day, &cnt, &seconds); err != nil {
+			return nil, err
+		}
+		result[day] = DailyStat{Count: cnt, Seconds: seconds}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// GetDailyStatsBatch 一次取回多个日期（MMDD）的统计，供列表页使用。
+// 旧前端为页面上每个不同日期各发一次请求，一页 189 个日期就是 189 次整表扫描。
+func GetDailyStatsBatch(dates []string, year string) (map[string]DailyStat, error) {
+	db := GetSQLiteDB()
+	conn := db.GetDB()
+	if conn == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	tableName := fmt.Sprintf("bilibili_history_%s", year)
+	exists, _ := db.TableExists(tableName)
+	if !exists {
+		return map[string]DailyStat{}, nil
+	}
+
+	wanted := make(map[string]bool, len(dates))
+	var minStart, maxEnd int64
+	for _, date := range dates {
+		start, end, ok := dailyRange(date, year)
+		if !ok {
+			continue
+		}
+		wanted[date] = true
+		if minStart == 0 || start < minStart {
+			minStart = start
+		}
+		if end > maxEnd {
+			maxEnd = end
+		}
+	}
+	if len(wanted) == 0 {
+		return map[string]DailyStat{}, nil
+	}
+
+	all, err := queryDailyStats(conn, tableName, minStart, maxEnd)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]DailyStat, len(wanted))
+	for date := range wanted {
+		if stat, ok := all[date]; ok {
+			result[date] = stat
+		} else {
+			result[date] = DailyStat{}
+		}
+	}
+	return result, nil
+}
+
 func GetDailyStats(date string, year string) (int, int, error) {
 	db := GetSQLiteDB()
 	conn := db.GetDB()
@@ -1004,32 +1120,24 @@ func GetDailyStats(date string, year string) (int, int, error) {
 			return 0, 0, nil
 		}
 		tableName = fmt.Sprintf("bilibili_history_%d", availableYears[0])
+		year = strconv.Itoa(availableYears[0])
 	}
 
-	var dateStr string
-	if len(date) == 4 {
-		dateStr = date
-	} else {
-		dateStr = date
+	start, end, ok := dailyRange(date, year)
+	if !ok {
+		return 0, 0, nil
 	}
 
-	var count int
-	var totalSeconds int
-
-	query := fmt.Sprintf(`
-		SELECT 
-			COUNT(*) as cnt,
-			COALESCE(SUM(CASE WHEN progress = -1 THEN duration ELSE progress END), 0) as total_seconds
-		FROM %s
-		WHERE strftime('%%m%%d', datetime(view_at, 'unixepoch', 'localtime')) = ?
-	`, tableName)
-
-	err := conn.QueryRow(query, dateStr).Scan(&count, &totalSeconds)
+	// 单日统计直接复用区间聚合，保证与批量接口的统计口径完全一致。
+	stats, err := queryDailyStats(conn, tableName, start, end)
 	if err != nil {
 		return 0, 0, err
 	}
-
-	return count, totalSeconds, nil
+	stat, ok := stats[date]
+	if !ok {
+		return 0, 0, nil
+	}
+	return stat.Count, stat.Seconds, nil
 }
 
 func MarkVideoDeleted(bvid string) error {

@@ -211,11 +211,17 @@ func TestHistoryPageFilters(t *testing.T) {
 		t.Fatalf("page 9999 returned %d records, want 0", len(recs))
 	}
 
-	// Non-numeric page/size degrade to 0 through strconv errors, which the
-	// handler ignores; LIMIT 0 then yields no records instead of an error.
+	// Non-numeric page/size now normalize to the first page / default size
+	// instead of degrading to LIMIT 0: the web UI takes page numbers from route
+	// params, and a malformed value should still show the first page.
 	weird := expectStatus(t, e, "GET", "/api/history/all?page=abc&size=xyz", "", 200, "success")
-	if _, ok := findRecord(t, weird.dataMap(t)["records"].([]interface{}), f.bvids["plain"]); ok {
-		t.Fatal("page=abc must not return a normal page (LIMIT 0 behaviour documented here)")
+	weirdData := weird.dataMap(t)
+	if int(weirdData["current"].(float64)) != 1 || int(weirdData["size"].(float64)) != 30 {
+		t.Fatalf("page=abc&size=xyz normalized to current %v size %v, want 1/30",
+			weirdData["current"], weirdData["size"])
+	}
+	if _, ok := findRecord(t, weirdData["records"].([]interface{}), f.bvids["plain"]); !ok {
+		t.Fatal("normalized first page should still contain the newest record")
 	}
 }
 

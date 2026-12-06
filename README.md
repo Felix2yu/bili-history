@@ -59,6 +59,14 @@ Bilibili 观看历史记录管理与分析工具
 - 可选鉴权：在 `config.yaml` 配置 `api_token` 或设置环境变量 `BILI_HISTORY_API_TOKEN`，调用时带 `Authorization: Bearer <token>`（也接受 `X-API-Token`）；留空时上述接口无需鉴权，不影响网页端
 - 失效检测（`/api/history/check-deleted`）只在 B 站明确返回“视频不存在”（`-404` / `62002`）时标记；网络错误、风控 `412`、权限不足与审核中都只计入 `unchecked`，不会写成“已删除”
 
+### 批量与聚合接口（网页端用）
+- `POST /api/daily/batch-counts`：一次取回多个日期（`MMDD`）的观看条数与总时长，请求体 `{"year":"2026","dates":["1207","1208"]}`，返回 `data.days[MMDD]`。顶层列表页原来按"每个不同日期一次请求"，一屏上百个日期就是上百次整表扫描，现在压缩成一次区间聚合
+- `GET /api/daily/daily-count` 仍然保留（单日）。两者的统计口径相同：都按本地时区的日历天切分，实现走 `view_at` 区间谓词以命中 `idx_<table>_view_at`
+- `POST /api/download/check_video_download`：批量检查是否已下载，请求体 `{"bvids":[...]}`，上万个 bvid 也可。GET 版上限 500 个（1 万个 bvid 的查询串约 130KB，超过 nginx 默认 8KB 请求头缓冲会直接失败）
+- `GET /api/viewing/overview?year=`：一次返回分析页需要的全部模块（`monthly_stats` / `weekly_stats` / `time_slots` / `continuity` / `overview` / `watch_counts` / `completion_rates` / `author_completion` / `tag_analysis` / `duration_analysis`，以及跨年份的 `likes_analysis` / `favorites_analysis` / `watchlater_analysis`）。每个子对象与对应单接口的 `data` 完全一致，单个模块失败只会在 `errors` 里记一条，不影响其余模块
+- 分析、报表、分类、日期清单等只读 GET 带 5 分钟进程内缓存与 `ETag`：`X-Cache: HIT/MISS` 可观察命中情况，`If-None-Match` 返回 304；带 `use_cache=false` 可强制穿透（网页端"强制刷新"按钮依赖它）
+- `POST /api/favorite/check/batch` 按 `content_id` 批量匹配本地收藏（早期把数字 aid 写进 `bvid` 列的数据也兼容）。视频在收藏夹里才返回 `is_favorited: true`
+
 ### 其他
 - PWA 支持（离线缓存）
 - 深色模式（跟随系统 / 浅色 / 深色）

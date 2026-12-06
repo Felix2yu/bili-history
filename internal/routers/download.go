@@ -26,6 +26,7 @@ func RegisterDownloadRoutes(r *gin.RouterGroup) {
 		download.GET("/video_info", extractVideoInfo)
 		download.GET("/user_videos", getUserVideos)
 		download.GET("/check_video_download", checkVideoDownload)
+		download.POST("/check_video_download", checkVideoDownloadBatch)
 		download.GET("/list_downloaded_videos", listDownloadedVideos)
 		download.DELETE("/delete_downloaded_video", deleteDownloadedVideo)
 		download.GET("/stream_video", streamVideo)
@@ -88,6 +89,11 @@ func getUserVideos(c *gin.Context) {
 	}))
 }
 
+// maxBVidsPerQuery 是 GET 版 check_video_download 的上限。
+// URL 里每个 bvid 约 13 字节，超过这个数量请求头就超了 nginx 默认的 8KB 缓冲
+// （实测 1000 个 bvid/13KB 就已经拿不到响应），批量场景必须走 POST。
+const maxBVidsPerQuery = 500
+
 func checkVideoDownload(c *gin.Context) {
 	bvidsStr := c.Query("bvids")
 	if bvidsStr == "" {
@@ -101,6 +107,43 @@ func checkVideoDownload(c *gin.Context) {
 		if bvid != "" {
 			bvids = append(bvids, bvid)
 		}
+	}
+	if len(bvids) > maxBVidsPerQuery {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse(
+			fmt.Sprintf("GET 最多支持 %d 个 bvid，更多请用 POST /api/download/check_video_download", maxBVidsPerQuery)))
+		return
+	}
+
+	c.JSON(http.StatusOK, models.SuccessResponse(services.CheckVideoDownloaded(bvids)))
+}
+
+// checkVideoDownloadBatch 接受十个到上万个 bvid，避免把列表塞进查询串。
+// 请求体：{"bvids":["BV1xx",...]}
+func checkVideoDownloadBatch(c *gin.Context) {
+	var req struct {
+		Bvids []string `json:"bvids"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse("参数错误: "+err.Error()))
+		return
+	}
+
+	bvids := make([]string, 0, len(req.Bvids))
+	seen := make(map[string]struct{}, len(req.Bvids))
+	for _, bvid := range req.Bvids {
+		bvid = strings.TrimSpace(bvid)
+		if bvid == "" {
+			continue
+		}
+		if _, ok := seen[bvid]; ok {
+			continue
+		}
+		seen[bvid] = struct{}{}
+		bvids = append(bvids, bvid)
+	}
+	if len(bvids) == 0 {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse("bvids 不能为空"))
+		return
 	}
 
 	c.JSON(http.StatusOK, models.SuccessResponse(services.CheckVideoDownloaded(bvids)))

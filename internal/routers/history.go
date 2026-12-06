@@ -34,6 +34,7 @@ func RegisterHistoryRoutes(r *gin.RouterGroup) {
 	daily := r.Group("/daily")
 	{
 		daily.GET("/daily-count", getDailyCount)
+		daily.POST("/batch-counts", getDailyCountsBatch)
 	}
 }
 
@@ -58,6 +59,56 @@ func getDailyCount(c *gin.Context) {
 		"unique_authors":      0,
 		"total_duration":      0,
 	}))
+}
+
+// getDailyCountsBatch 一次返回多个日期（MMDD）的统计。
+// 列表页每个不同日期都单独请求一次 /daily/daily-count 时，首页实测 189 次
+// 请求、每次整表扫描；合并成一次区间聚合后只剩 1 次请求。
+// maxHistoryPageSize 是 /history/all 的单页上限。
+// Web 首页是"按天浏览"，单日取数按 size=2000 请求即可；上限用来挡住
+// size=9999 这类把整张年份表一次性拉走的请求（响应可达 9MB）。
+const maxHistoryPageSize = 2000
+
+func getDailyCountsBatch(c *gin.Context) {
+	var req struct {
+		Year  string   `json:"year"`
+		Dates []string `json:"dates"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse("参数错误: "+err.Error()))
+		return
+	}
+	if req.Year == "" {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse("缺少 year 参数"))
+		return
+	}
+	if len(req.Dates) == 0 {
+		c.JSON(http.StatusOK, models.SuccessResponse(map[string]interface{}{"days": map[string]interface{}{}}))
+		return
+	}
+	// 单次最多 400 个日期（一年最多 366 天，留些余量）。
+	if len(req.Dates) > 400 {
+		req.Dates = req.Dates[:400]
+	}
+
+	stats, err := database.GetDailyStatsBatch(req.Dates, req.Year)
+	if err != nil {
+		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
+		return
+	}
+
+	days := make(map[string]interface{}, len(stats))
+	for date, stat := range stats {
+		days[date] = map[string]interface{}{
+			"total_count":         stat.Count,
+			"total_watch_seconds": stat.Seconds,
+			// 这两个字段旧接口就恒为 0，保持一致避免前端处理分支。
+			"unique_authors": 0,
+			"total_duration": 0,
+		}
+	}
+
+	c.JSON(http.StatusOK, models.SuccessResponse(map[string]interface{}{"days": days}))
 }
 
 func getAvailableYears(c *gin.Context) {
@@ -91,6 +142,18 @@ func getHistoryPage(c *gin.Context) {
 	useSessdata := c.DefaultQuery("use_sessdata", "true") == "true"
 	business := c.Query("business")
 
+	// 单页上限：前端分页一次取 30~50 条即可。旧前端传 size=9999 一次拉全量，
+	// 既产生 9MB 响应，也只能拿到最新的 9999 条（其余历史静默丢失）。
+	if size <= 0 {
+		size = 30
+	}
+	if size > maxHistoryPageSize {
+		size = maxHistoryPageSize
+	}
+	if page <= 0 {
+		page = 1
+	}
+
 	params := database.HistoryQueryParams{
 		Page:           page,
 		Size:           size,
@@ -99,6 +162,7 @@ func getHistoryPage(c *gin.Context) {
 		MainCategory:   mainCategory,
 		DateRange:      dateRange,
 		Business:       business,
+		Year:           c.Query("year"),
 		UseLocalImages: useLocalImages,
 		UseSessdata:    useSessdata,
 	}

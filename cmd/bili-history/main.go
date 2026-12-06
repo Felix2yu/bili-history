@@ -100,6 +100,9 @@ func main() {
 	}))
 
 	api := r.Group("/api")
+	// 只读聚合接口（分析、报表、分类、日期清单）结果完全由本地库推出，
+	// 而归档每小时才更新一次；缓存 5 分钟可去掉重复计算，也支持 ETag/304。
+	api.Use(routers.CachedReads(5*time.Minute, 512<<10))
 	{
 		routers.RegisterHistoryRoutes(api)
 		routers.RegisterWatchProgressRoutes(api)

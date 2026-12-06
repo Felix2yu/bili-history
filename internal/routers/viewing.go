@@ -29,6 +29,8 @@ func RegisterViewingRoutes(r *gin.RouterGroup) {
 		viewing.GET("/favorites-analysis", getFavoritesAnalysis)
 		viewing.GET("/watchlater-analysis", getWatchLaterAnalysis)
 		viewing.GET("/extra-overview", getExtraOverview)
+		// 聚合总览：分析页原本要并发 12 个请求，合并成一次
+		viewing.GET("/overview", getViewingBundle)
 	}
 }
 
@@ -67,20 +69,15 @@ func getYearFromQuery(c *gin.Context) (int, []int, bool) {
 	return availableYears[0], availableYears, true
 }
 
-// getMonthlyStats 获取月度统计
-func getMonthlyStats(c *gin.Context) {
-	year, availableYears, ok := getYearFromQuery(c)
-	if !ok {
-		return
-	}
+// 下面每个 buildXxx 返回与对应单接口 data 完全一致的对象。
+// 单接口与 /overview 共用同一份装配逻辑，避免两条口径分叉。
 
+func buildMonthlyStats(year int, availableYears []int) (map[string]interface{}, error) {
 	result, err := database.AnalyzeHistory(year)
 	if err != nil {
-		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
-		return
+		return nil, err
 	}
-
-	data := map[string]interface{}{
+	return map[string]interface{}{
 		"monthly_stats":        result.MonthlyStats,
 		"total_videos":         result.TotalVideos,
 		"total_duration":       result.TotalDuration,
@@ -95,185 +92,105 @@ func getMonthlyStats(c *gin.Context) {
 		"active_days":          result.ActiveDays,
 		"year":                 year,
 		"available_years":      availableYears,
-	}
-
-	c.JSON(http.StatusOK, models.SuccessResponse(data))
+	}, nil
 }
 
-// getWeeklyStats 获取周度统计
-func getWeeklyStats(c *gin.Context) {
-	year, availableYears, ok := getYearFromQuery(c)
-	if !ok {
-		return
-	}
-
+func buildWeeklyStats(year int, availableYears []int) (map[string]interface{}, error) {
 	result, err := database.AnalyzeWeekly(year)
 	if err != nil {
-		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
-		return
+		return nil, err
 	}
-
-	data := map[string]interface{}{
+	return map[string]interface{}{
 		"weekly_stats":      result.WeeklyStats,
 		"seasonal_patterns": result.SeasonalPatterns,
 		"active_days":       result.ActiveDays,
 		"year":              year,
 		"available_years":   availableYears,
-	}
-
-	c.JSON(http.StatusOK, models.SuccessResponse(data))
+	}, nil
 }
 
-// getTimeSlots 获取时段分析
-func getTimeSlots(c *gin.Context) {
-	year, availableYears, ok := getYearFromQuery(c)
-	if !ok {
-		return
-	}
-
+func buildTimeSlots(year int, availableYears []int) (map[string]interface{}, error) {
 	result, err := database.AnalyzeTimeSlots(year)
 	if err != nil {
-		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
-		return
+		return nil, err
 	}
-
-	data := map[string]interface{}{
+	return map[string]interface{}{
 		"daily_time_slots": result.DailyTimeSlots,
 		"peak_hours":       result.PeakHours,
 		"time_investment":  result.TimeInvestment,
 		"max_daily_record": result.MaxDailyRecord,
 		"year":             year,
 		"available_years":  availableYears,
-	}
-
-	c.JSON(http.StatusOK, models.SuccessResponse(data))
+	}, nil
 }
 
-// getContinuity 获取连续性分析
-func getContinuity(c *gin.Context) {
-	year, availableYears, ok := getYearFromQuery(c)
-	if !ok {
-		return
-	}
-
+func buildContinuity(year int, availableYears []int) (map[string]interface{}, error) {
 	result, err := database.AnalyzeContinuity(year)
 	if err != nil {
-		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
-		return
+		return nil, err
 	}
-
-	data := map[string]interface{}{
+	return map[string]interface{}{
 		"viewing_continuity": result,
 		"year":               year,
 		"available_years":    availableYears,
-	}
-
-	c.JSON(http.StatusOK, models.SuccessResponse(data))
+	}, nil
 }
 
-// getViewingOverview 获取观看行为总览
-func getViewingOverview(c *gin.Context) {
-	year, availableYears, ok := getYearFromQuery(c)
-	if !ok {
-		return
-	}
-
+func buildViewingOverview(year int, availableYears []int) (map[string]interface{}, error) {
 	result, err := database.GetViewingOverview(year)
 	if err != nil {
-		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
-		return
+		return nil, err
 	}
-
-	data := map[string]interface{}{
+	return map[string]interface{}{
 		"details":         result.Details,
 		"report":          result.Report,
 		"year":            year,
 		"available_years": availableYears,
-	}
-
-	c.JSON(http.StatusOK, models.SuccessResponse(data))
+	}, nil
 }
 
-// getWatchCounts 获取重复观看分析
-func getWatchCounts(c *gin.Context) {
-	year, availableYears, ok := getYearFromQuery(c)
-	if !ok {
-		return
-	}
-
+func buildWatchCounts(year int, availableYears []int) (map[string]interface{}, error) {
 	result, err := database.AnalyzeWatchCounts(year)
 	if err != nil {
-		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
-		return
+		return nil, err
 	}
-
-	data := map[string]interface{}{
+	return map[string]interface{}{
 		"watch_counts":    result,
 		"year":            year,
 		"available_years": availableYears,
-	}
-
-	c.JSON(http.StatusOK, models.SuccessResponse(data))
+	}, nil
 }
 
-// getCompletionRates 获取完成率分析
-func getCompletionRates(c *gin.Context) {
-	year, availableYears, ok := getYearFromQuery(c)
-	if !ok {
-		return
-	}
-
+func buildCompletionRates(year int, availableYears []int) (map[string]interface{}, error) {
 	result, err := database.AnalyzeCompletionRates(year)
 	if err != nil {
-		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
-		return
+		return nil, err
 	}
-
-	data := map[string]interface{}{
+	return map[string]interface{}{
 		"completion_rates": result,
 		"year":             year,
 		"available_years":  availableYears,
-	}
-
-	c.JSON(http.StatusOK, models.SuccessResponse(data))
+	}, nil
 }
 
-// getAuthorCompletion 获取UP主完成率分析
-func getAuthorCompletion(c *gin.Context) {
-	year, availableYears, ok := getYearFromQuery(c)
-	if !ok {
-		return
-	}
-
+func buildAuthorCompletion(year int, availableYears []int) (map[string]interface{}, error) {
 	result, err := database.AnalyzeAuthorCompletion(year)
 	if err != nil {
-		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
-		return
+		return nil, err
 	}
-
-	data := map[string]interface{}{
+	return map[string]interface{}{
 		"completion_rates": result,
 		"year":             year,
 		"available_years":  availableYears,
-	}
-
-	c.JSON(http.StatusOK, models.SuccessResponse(data))
+	}, nil
 }
 
-// getTagAnalysis 获取标签分析
-func getTagAnalysis(c *gin.Context) {
-	year, availableYears, ok := getYearFromQuery(c)
-	if !ok {
-		return
-	}
-
+func buildTagAnalysis(year int, availableYears []int) (map[string]interface{}, error) {
 	result, err := database.AnalyzeTagAnalysis(year)
 	if err != nil {
-		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
-		return
+		return nil, err
 	}
-
-	data := map[string]interface{}{
+	return map[string]interface{}{
 		"watch_counts": map[string]interface{}{
 			"tag_distribution": result.TagDistribution,
 		},
@@ -282,31 +199,112 @@ func getTagAnalysis(c *gin.Context) {
 		},
 		"year":            year,
 		"available_years": availableYears,
-	}
+	}, nil
+}
 
+func buildDurationAnalysis(year int, availableYears []int) (map[string]interface{}, error) {
+	result, err := database.AnalyzeDurationAnalysis(year)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]interface{}{
+		"duration_correlation": result.DurationCorrelation,
+		"year":                 year,
+		"available_years":      availableYears,
+	}, nil
+}
+
+// respondViewing 是「跑一个分析并序列化」的通用出口。
+func respondViewing(c *gin.Context, build func(int, []int) (map[string]interface{}, error)) {
+	year, availableYears, ok := getYearFromQuery(c)
+	if !ok {
+		return
+	}
+	data, err := build(year, availableYears)
+	if err != nil {
+		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
+		return
+	}
 	c.JSON(http.StatusOK, models.SuccessResponse(data))
 }
 
-// getDurationAnalysis 获取时长分析
-func getDurationAnalysis(c *gin.Context) {
+func getMonthlyStats(c *gin.Context)     { respondViewing(c, buildMonthlyStats) }
+func getWeeklyStats(c *gin.Context)      { respondViewing(c, buildWeeklyStats) }
+func getTimeSlots(c *gin.Context)        { respondViewing(c, buildTimeSlots) }
+func getContinuity(c *gin.Context)       { respondViewing(c, buildContinuity) }
+func getViewingOverview(c *gin.Context)  { respondViewing(c, buildViewingOverview) }
+func getWatchCounts(c *gin.Context)      { respondViewing(c, buildWatchCounts) }
+func getCompletionRates(c *gin.Context)  { respondViewing(c, buildCompletionRates) }
+func getAuthorCompletion(c *gin.Context) { respondViewing(c, buildAuthorCompletion) }
+func getTagAnalysis(c *gin.Context)      { respondViewing(c, buildTagAnalysis) }
+func getDurationAnalysis(c *gin.Context) { respondViewing(c, buildDurationAnalysis) }
+
+// getViewingBundle 一次返回分析页需要的全部模块。
+//
+// 前端进入分析页会并发 12 个请求，每个都要扫一遍当年的年份表；合并成一个
+// 响应后只剩一次往返（配合响应缓存，二次访问直接命中）。
+// 单个模块失败不会拖垮整体：失败项为 null 并记入 errors。
+func getViewingBundle(c *gin.Context) {
 	year, availableYears, ok := getYearFromQuery(c)
 	if !ok {
 		return
 	}
 
-	result, err := database.AnalyzeDurationAnalysis(year)
-	if err != nil {
-		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
-		return
+	bundle := map[string]interface{}{
+		"year":            year,
+		"available_years": availableYears,
+	}
+	failures := map[string]string{}
+
+	sections := []struct {
+		key   string
+		build func(int, []int) (map[string]interface{}, error)
+	}{
+		{"monthly_stats", buildMonthlyStats},
+		{"weekly_stats", buildWeeklyStats},
+		{"time_slots", buildTimeSlots},
+		{"continuity", buildContinuity},
+		{"overview", buildViewingOverview},
+		{"watch_counts", buildWatchCounts},
+		{"completion_rates", buildCompletionRates},
+		{"author_completion", buildAuthorCompletion},
+		{"tag_analysis", buildTagAnalysis},
+		{"duration_analysis", buildDurationAnalysis},
+	}
+	for _, section := range sections {
+		data, err := section.build(year, availableYears)
+		if err != nil {
+			failures[section.key] = err.Error()
+			bundle[section.key] = nil
+			continue
+		}
+		bundle[section.key] = data
 	}
 
-	data := map[string]interface{}{
-		"duration_correlation": result.DurationCorrelation,
-		"year":                 year,
-		"available_years":      availableYears,
+	// 这三个模块跨年份，不接受 year 参数。
+	allTime := []struct {
+		key   string
+		build func() (interface{}, error)
+	}{
+		{"likes_analysis", func() (interface{}, error) { return database.AnalyzeLikes() }},
+		{"favorites_analysis", func() (interface{}, error) { return database.AnalyzeFavorites() }},
+		{"watchlater_analysis", func() (interface{}, error) { return database.AnalyzeWatchLater() }},
+	}
+	for _, item := range allTime {
+		data, err := item.build()
+		if err != nil {
+			failures[item.key] = err.Error()
+			bundle[item.key] = nil
+			continue
+		}
+		bundle[item.key] = data
 	}
 
-	c.JSON(http.StatusOK, models.SuccessResponse(data))
+	if len(failures) > 0 {
+		bundle["errors"] = failures
+	}
+
+	c.JSON(http.StatusOK, models.SuccessResponse(bundle))
 }
 
 // getLikesAnalysis 获取点赞分析

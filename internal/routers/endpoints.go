@@ -196,6 +196,11 @@ func init() {
 		Tags:        tagHistory,
 		OperationID: "get_daily_count",
 	})
+	RegisterEndpointMeta("POST", "/daily/batch-counts", EndpointMeta{
+		Summary:     "批量获取多个日期的观看次数和总时长",
+		Tags:        tagHistory,
+		OperationID: "get_daily_counts_batch",
+	})
 
 	// ========== 分类管理 ==========
 	RegisterEndpointMeta("POST", "/categories/init", EndpointMeta{
@@ -323,6 +328,11 @@ func init() {
 		Summary:     "视频时长分布分析",
 		Tags:        tagViewing,
 		OperationID: "get_duration_analysis",
+	})
+	RegisterEndpointMeta("GET", "/viewing/overview", EndpointMeta{
+		Summary:     "一次性返回分析页所需的全部观看分析模块",
+		Tags:        tagViewing,
+		OperationID: "get_viewing_bundle",
 	})
 
 	// ========== 收藏管理 ==========
@@ -864,6 +874,11 @@ func init() {
 		Summary:     "检查视频是否已下载",
 		Tags:        tagDownload,
 		OperationID: "check_video_download",
+	})
+	RegisterEndpointMeta("POST", "/download/check_video_download", EndpointMeta{
+		Summary:     "批量检查视频是否已下载（推荐，支持上万个 bvid）",
+		Tags:        tagDownload,
+		OperationID: "check_video_download_batch",
 	})
 	RegisterEndpointMeta("GET", "/download/list_downloaded_videos", EndpointMeta{
 		Summary:     "获取已下载视频列表",

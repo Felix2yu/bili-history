@@ -111,42 +111,96 @@ func batchCheckFavoriteStatus(c *gin.Context) {
 		}
 	}
 
-	// 查询本地收藏夹数据库，匹配 bvid
+	// 同一视频可能在多天被看过，前端会把重复 oid 一起送上来；去重后 IN 列表更短。
+	if len(oids) > 1 {
+		seen := make(map[int64]struct{}, len(oids))
+		unique := make([]int64, 0, len(oids))
+		for _, id := range oids {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			unique = append(unique, id)
+		}
+		oids = unique
+	}
+
+	// 一次 IN 查询取回整批收藏状态。
+	//
+	// 之前是"对每个 oid 查一次库"，10000 个 oid 就是 10000 次全表扫描（线上实测
+	// 10.5s），而且 match 条件写成 CAST(fc.bvid AS INTEGER) —— 采集下来的
+	// favorites_content.bvid 实际是空串，真正的视频 ID 在 content_id，所以
+	// 收藏标记从未命中过。
+	//
+	// 现在按 content_id 批量查（带 idx_fc_content_id），同时保留 bvid 字符串
+	// 匹配以兼容早期把数字 aid 写进 bvid 列的采集数据（走 idx_fc_bvid）。
 	favDB := database.GetFavoritesDB()
-	results := make([]map[string]interface{}, 0, len(oids))
-
-	for _, oid := range oids {
-		isFavorited := false
-		folders := []interface{}{}
-
-		if favDB != nil {
+	wanted := make(map[int64]struct{}, len(oids))
+	for _, id := range oids {
+		wanted[id] = struct{}{}
+	}
+	foldersByOid := make(map[int64][]map[string]interface{}, len(oids))
+	if favDB != nil && len(oids) > 0 {
+		for _, chunk := range chunkInt64(oids, 500) {
+			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+			args := make([]interface{}, 0, len(chunk)*2)
+			strArgs := make([]interface{}, 0, len(chunk))
+			for _, id := range chunk {
+				args = append(args, id)
+				strArgs = append(strArgs, strconv.FormatInt(id, 10))
+			}
+			args = append(args, strArgs...)
 			// 收藏夹的行标识是 media_id（B站收藏夹 id），不是自增主键 id；
 			// LEFT JOIN 允许缺失标题，所以 title 必须按可空列扫描。
-			rows, err := favDB.Query(`
-				SELECT DISTINCT fc.media_id, ff.title
+			rows, err := favDB.Query(fmt.Sprintf(`
+				SELECT DISTINCT fc.content_id, fc.bvid, fc.media_id, ff.title
 				FROM favorites_content fc
 				LEFT JOIN favorites_folder ff ON fc.media_id = ff.media_id
-				WHERE CAST(fc.bvid AS INTEGER) = ?
-			`, oid)
-			if err == nil {
-				defer rows.Close()
-				for rows.Next() {
-					var mediaID int64
-					var title sql.NullString
-					if rows.Scan(&mediaID, &title) == nil {
-						isFavorited = true
-						folders = append(folders, map[string]interface{}{
-							"media_id": mediaID,
-							"title":    title.String,
-						})
+				WHERE fc.content_id IN (%s) OR fc.bvid IN (%s)
+			`, placeholders, placeholders), args...)
+			if err != nil {
+				utils.LogError("批量查询收藏状态失败: %v", err)
+				continue
+			}
+			for rows.Next() {
+				var contentID int64
+				var bvid sql.NullString
+				var mediaID int64
+				var title sql.NullString
+				if rows.Scan(&contentID, &bvid, &mediaID, &title) != nil {
+					continue
+				}
+				// 行的归属 oid 优先取 content_id；content_id 缺失时回退到 bvid。
+				key := contentID
+				if _, ok := wanted[key]; !ok {
+					key = 0
+					if parsed, err := strconv.ParseInt(strings.TrimSpace(bvid.String), 10, 64); err == nil {
+						if _, ok := wanted[parsed]; ok {
+							key = parsed
+						}
 					}
 				}
+				if key == 0 {
+					continue
+				}
+				foldersByOid[key] = append(foldersByOid[key], map[string]interface{}{
+					"media_id": mediaID,
+					"title":    title.String,
+				})
 			}
+			rows.Close()
 		}
+	}
 
+	results := make([]map[string]interface{}, 0, len(oids))
+	for _, oid := range oids {
+		folders := foldersByOid[oid]
+		if folders == nil {
+			folders = []map[string]interface{}{}
+		}
 		results = append(results, map[string]interface{}{
 			"oid":              oid,
-			"is_favorited":     isFavorited,
+			"is_favorited":     len(folders) > 0,
 			"favorite_folders": folders,
 		})
 	}
@@ -1457,4 +1511,21 @@ func deleteDynamicItem(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "已删除"})
+}
+
+// chunkInt64 把大列表切成固定大小的批次，避免一条 SQL 里塞进上千个占位符
+// 触发 SQLite 的变量上限（默认 32766，但参数过多时查询计划也会退化）。
+func chunkInt64(values []int64, size int) [][]int64 {
+	if size <= 0 || len(values) == 0 {
+		return nil
+	}
+	chunks := make([][]int64, 0, (len(values)+size-1)/size)
+	for start := 0; start < len(values); start += size {
+		end := start + size
+		if end > len(values) {
+			end = len(values)
+		}
+		chunks = append(chunks, values[start:end])
+	}
+	return chunks
 }

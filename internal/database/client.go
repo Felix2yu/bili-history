@@ -206,130 +206,128 @@ func ArchiveHistory(params ArchiveHistoryParams) (*models.ClientHistoryPage, err
 	keyword := strings.TrimSpace(params.Keyword)
 	mainCategory := strings.TrimSpace(params.MainCategory)
 	subCategory := strings.TrimSpace(params.SubCategory)
-	var merged []models.ClientVideo
-	for _, table := range tables {
-		// Filters that define which rows are eligible. The cursor is applied
-		// separately, after dedupe, so collapsing repeat sessions never lets an
-		// older session of an already-seen bvid re-enter on the next page.
-		where := []string{"bvid != ''"}
-		args := []interface{}{}
-		if keyword != "" {
-			where = append(where, "(title LIKE ? OR long_title LIKE ? OR author_name LIKE ?)")
-			like := "%" + keyword + "%"
-			args = append(args, like, like, like)
-		}
-		if params.Business != "" {
-			where = append(where, "COALESCE(business, '') = ?")
-			args = append(args, params.Business)
-		}
-		if mainCategory != "" {
-			where = append(where, "COALESCE(main_category, '') = ?")
-			args = append(args, mainCategory)
-		}
-		if subCategory != "" {
-			where = append(where, "COALESCE(tag_name, '') = ?")
-			args = append(args, subCategory)
-		}
-		if params.MinDuration > 0 {
-			where = append(where, "COALESCE(duration, 0) >= ?")
-			args = append(args, params.MinDuration)
-		}
-		if params.MaxDuration > 0 {
-			where = append(where, "COALESCE(duration, 0) <= ?")
-			args = append(args, params.MaxDuration)
-		}
-		filterSQL := strings.Join(where, " AND ")
 
-		var query string
-		// Parameter order must follow placeholder order in the SQL: the filter
-		// args first, then any cursor args, then the limit.
-		innerArgs := append([]interface{}{}, args...)
-		// Build the cursor predicate once; it is used both for raw paging and,
-		// after dedupe, on the outer query over the deduplicated rows.
-		cursorWhere := "1=1"
-		if params.Cursor > 0 {
-			if params.CursorBvid != "" {
-				cursorWhere = "(view_at < ? OR (view_at = ? AND bvid > ?))"
-			} else {
-				cursorWhere = "view_at < ?"
-			}
-		}
-		if params.Dedupe {
-			// Pick each bvid's newest session across the whole filtered table,
-			// then apply the cursor to that deduplicated set. ROW_NUMBER is
-			// computed over all matching rows in the table, not just a LIMIT
-			// window, so a bvid can never reappear via one of its older rows.
-			// Filter args go to the inner WHERE; cursor args to the outer WHERE.
-			query = fmt.Sprintf(`SELECT %s FROM (
-				SELECT %s, ROW_NUMBER() OVER (PARTITION BY bvid ORDER BY view_at DESC, bvid ASC) AS rn
-				FROM %s WHERE %s
-			) WHERE rn = 1 AND %s ORDER BY view_at DESC, bvid ASC LIMIT ?`,
-				clientVideoDedupeOuter, clientVideoDedupeInner, table, filterSQL, cursorWhere)
-			if params.Cursor > 0 {
-				if params.CursorBvid != "" {
-					innerArgs = append(innerArgs, params.Cursor, params.Cursor, params.CursorBvid)
-				} else {
-					innerArgs = append(innerArgs, params.Cursor)
-				}
-			}
+	// Filters that define which rows are eligible. Built once and reused for
+	// every year table; the cursor is applied separately, after dedupe, so an
+	// older session of an already-seen bvid can never re-enter on a later page.
+	where := []string{"bvid != ''"}
+	args := []interface{}{}
+	if keyword != "" {
+		where = append(where, "(title LIKE ? OR long_title LIKE ? OR author_name LIKE ?)")
+		like := "%" + keyword + "%"
+		args = append(args, like, like, like)
+	}
+	if params.Business != "" {
+		where = append(where, "COALESCE(business, '') = ?")
+		args = append(args, params.Business)
+	}
+	if mainCategory != "" {
+		where = append(where, "COALESCE(main_category, '') = ?")
+		args = append(args, mainCategory)
+	}
+	if subCategory != "" {
+		where = append(where, "COALESCE(tag_name, '') = ?")
+		args = append(args, subCategory)
+	}
+	if params.MinDuration > 0 {
+		where = append(where, "COALESCE(duration, 0) >= ?")
+		args = append(args, params.MinDuration)
+	}
+	if params.MaxDuration > 0 {
+		where = append(where, "COALESCE(duration, 0) <= ?")
+		args = append(args, params.MaxDuration)
+	}
+	filterSQL := strings.Join(where, " AND ")
+
+	// The composite cursor keeps paging stable when several sessions share one
+	// second. It is applied to the deduplicated set (dedupe) or the raw rows
+	// (non-dedupe); never to the inner candidates of a dedupe query.
+	cursorWhere := "1=1"
+	cursorArgs := []interface{}{}
+	if params.Cursor > 0 {
+		if params.CursorBvid != "" {
+			cursorWhere = "(view_at < ? OR (view_at = ? AND bvid > ?))"
+			cursorArgs = append(cursorArgs, params.Cursor, params.Cursor, params.CursorBvid)
 		} else {
-			// Raw paging: no dedupe, so the cursor applies to the same WHERE as
-			// the filters.
-			if params.Cursor > 0 {
-				if params.CursorBvid != "" {
-					innerArgs = append(innerArgs, params.Cursor, params.Cursor, params.CursorBvid)
-				} else {
-					innerArgs = append(innerArgs, params.Cursor)
-				}
-			}
-			query = fmt.Sprintf("SELECT %s FROM %s WHERE %s AND %s ORDER BY view_at DESC, bvid ASC LIMIT ?",
-				clientVideoColumns, table, filterSQL, cursorWhere)
+			cursorWhere = "view_at < ?"
+			cursorArgs = append(cursorArgs, params.Cursor)
 		}
-		innerArgs = append(innerArgs, params.Limit)
-		rows, err := conn.Query(query, innerArgs...)
-		if err != nil {
-			continue
-		}
-		items, err := scanClientVideos(rows)
-		if err != nil {
-			continue
-		}
-		merged = append(merged, items...)
 	}
 
-	// Newest first; bvid is the tie-breaker so the composite cursor is stable
-	// even when several sessions share one second.
-	sort.SliceStable(merged, func(i, j int) bool {
-		if merged[i].ViewAt != merged[j].ViewAt {
-			return merged[i].ViewAt > merged[j].ViewAt
-		}
-		return merged[i].Bvid < merged[j].Bvid
-	})
-	// A bvid can in principle exist in two year tables. When deduping, keep the
-	// newest session across the merged (already newest-first) page.
+	page := &models.ClientHistoryPage{Records: []models.ClientVideo{}, SupportsFiltering: true}
+	var merged []models.ClientVideo
+
 	if params.Dedupe {
-		seen := make(map[string]bool, len(merged))
-		unique := make([]models.ClientVideo, 0, len(merged))
-		for _, item := range merged {
-			if seen[item.Bvid] {
+		// Global dedupe across ALL year tables in one query. A bvid seen in two
+		// years (re-watched across New Year) must keep only its newest session;
+		// collapsing per table and de-duplicating the current page was not enough
+		// because the older year's session could land on a later page.
+		//
+		// UNION ALL every table's eligible rows, rank by bvid over the combined
+		// set, keep rn = 1, then apply the cursor and take one page. Because the
+		// cursor runs on the globally deduplicated set, every older session is
+		// already gone and cannot reappear after we page past the winner.
+		unions := make([]string, 0, len(tables))
+		queryArgs := make([]interface{}, 0, len(tables)*len(args)+len(cursorArgs)+1)
+		for _, table := range tables {
+			unions = append(unions, fmt.Sprintf("SELECT %s FROM %s WHERE %s",
+				clientVideoDedupeInner, table, filterSQL))
+			queryArgs = append(queryArgs, args...)
+		}
+		query := fmt.Sprintf(`SELECT %s FROM (
+			SELECT %s, ROW_NUMBER() OVER (PARTITION BY bvid ORDER BY view_at DESC, bvid ASC) AS rn
+			FROM (%s)
+		) WHERE rn = 1 AND %s ORDER BY view_at DESC, bvid ASC LIMIT ?`,
+			clientVideoDedupeOuter, clientVideoDedupeOuter,
+			strings.Join(unions, " UNION ALL "), cursorWhere)
+		queryArgs = append(queryArgs, cursorArgs...)
+		queryArgs = append(queryArgs, params.Limit)
+		rows, err := conn.Query(query, queryArgs...)
+		if err != nil {
+			return nil, err
+		}
+		merged, err = scanClientVideos(rows)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		// Raw paging: keep every session, applying the cursor to the same WHERE
+		// as the filters in each table.
+		for _, table := range tables {
+			innerArgs := append([]interface{}{}, args...)
+			innerArgs = append(innerArgs, cursorArgs...)
+			query := fmt.Sprintf("SELECT %s FROM %s WHERE %s AND %s ORDER BY view_at DESC, bvid ASC LIMIT ?",
+				clientVideoColumns, table, filterSQL, cursorWhere)
+			innerArgs = append(innerArgs, params.Limit)
+			rows, err := conn.Query(query, innerArgs...)
+			if err != nil {
 				continue
 			}
-			seen[item.Bvid] = true
-			unique = append(unique, item)
+			items, err := scanClientVideos(rows)
+			if err != nil {
+				continue
+			}
+			merged = append(merged, items...)
 		}
-		merged = unique
+		// Newest first; bvid is the tie-breaker so paging is stable across
+		// tables even when several sessions share one second.
+		sort.SliceStable(merged, func(i, j int) bool {
+			if merged[i].ViewAt != merged[j].ViewAt {
+				return merged[i].ViewAt > merged[j].ViewAt
+			}
+			return merged[i].Bvid < merged[j].Bvid
+		})
+		if len(merged) > params.Limit {
+			merged = merged[:params.Limit]
+		}
 	}
-	page := &models.ClientHistoryPage{Records: []models.ClientVideo{}, SupportsFiltering: true}
+
 	if len(merged) == 0 {
 		return page, nil
 	}
-	if len(merged) > params.Limit {
-		merged = merged[:params.Limit]
-	}
 	page.Records = merged
-	// The cursor is the last displayed row. Because each page is drawn from a
-	// globally deduplicated set (one row per bvid, cursor applied after dedupe),
-	// advancing from the displayed tail neither repeats nor skips rows.
+	// The cursor is the last displayed row of the globally deduplicated set;
+	// advancing from it neither repeats nor skips rows.
 	if len(merged) == params.Limit {
 		last := merged[len(merged)-1]
 		page.Next = last.ViewAt

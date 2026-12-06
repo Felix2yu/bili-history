@@ -3,6 +3,7 @@ package database
 import (
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -667,6 +668,93 @@ func GetRemarkByBvidAndViewAt(bvid string, viewAt int64) (string, int64, error) 
 	}
 
 	return remark, remarkTime, nil
+}
+
+// RemarkRow 是备注列表的一行（来自各年度历史表）。
+type RemarkRow struct {
+	Bvid         string `json:"bvid"`
+	ViewAt       int64  `json:"view_at"`
+	Title        string `json:"title"`
+	Cover        string `json:"cover"`
+	AuthorName   string `json:"author_name"`
+	MainCategory string `json:"main_category"`
+	Remark       string `json:"remark"`
+	RemarkTime   int64  `json:"remark_time"`
+}
+
+// UpdateRemark 按 bvid + view_at 更新备注，返回受影响行数（0 表示记录不存在）。
+func UpdateRemark(bvid string, viewAt int64, remark string) (int64, error) {
+	db := GetSQLiteDB()
+	if db == nil || db.GetDB() == nil {
+		return 0, fmt.Errorf("database not initialized")
+	}
+	year := utils.GetYearFromTimestamp(viewAt)
+	tableName := fmt.Sprintf("bilibili_history_%d", year)
+	if exists, _ := db.TableExists(tableName); !exists {
+		return 0, nil
+	}
+	stmt := fmt.Sprintf(
+		"UPDATE %s SET remark = ?, remark_time = ? WHERE bvid = ? AND view_at = ?",
+		tableName,
+	)
+	result, err := db.GetDB().Exec(stmt, remark, time.Now().Unix(), bvid, viewAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// ListRemarks 跨年度表汇总非空备注，按备注时间倒序分页。
+func ListRemarks(page, size int) ([]RemarkRow, int, error) {
+	tables, err := yearTables()
+	if err != nil {
+		return nil, 0, err
+	}
+	if page < 1 {
+		page = 1
+	}
+	if size <= 0 || size > 200 {
+		size = 10
+	}
+	db := GetSQLiteDB()
+	conn := db.GetDB()
+
+	rows := make([]RemarkRow, 0, size*2)
+	for _, tableName := range tables {
+		query := fmt.Sprintf(`SELECT bvid, view_at, COALESCE(title, ''), COALESCE(cover, ''),
+			COALESCE(author_name, ''), COALESCE(main_category, ''), remark, remark_time
+			FROM %s WHERE remark IS NOT NULL AND remark != ''`, tableName)
+		tableRows, qerr := conn.Query(query)
+		if qerr != nil {
+			continue
+		}
+		for tableRows.Next() {
+			var row RemarkRow
+			if err := tableRows.Scan(&row.Bvid, &row.ViewAt, &row.Title, &row.Cover,
+				&row.AuthorName, &row.MainCategory, &row.Remark, &row.RemarkTime); err == nil {
+				rows = append(rows, row)
+			}
+		}
+		tableRows.Close()
+	}
+
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].RemarkTime != rows[j].RemarkTime {
+			return rows[i].RemarkTime > rows[j].RemarkTime
+		}
+		return rows[i].ViewAt > rows[j].ViewAt
+	})
+
+	total := len(rows)
+	start := (page - 1) * size
+	if start >= total {
+		return []RemarkRow{}, total, nil
+	}
+	end := start + size
+	if end > total {
+		end = total
+	}
+	return rows[start:end], total, nil
 }
 
 // BatchGetRemarksByBvid retrieves remarks for multiple bvids in a single query per year table.

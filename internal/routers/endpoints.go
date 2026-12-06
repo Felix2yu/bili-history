@@ -161,6 +161,16 @@ func init() {
 		Tags:        tagHistory,
 		OperationID: "batch_get_remarks",
 	})
+	RegisterEndpointMeta("GET", "/history/remarks", EndpointMeta{
+		Summary:     "分页列出所有非空备注",
+		Tags:        tagHistory,
+		OperationID: "list_remarks",
+	})
+	RegisterEndpointMeta("POST", "/history/update-remark", EndpointMeta{
+		Summary:     "按 bvid + view_at 更新备注",
+		Tags:        tagHistory,
+		OperationID: "update_remark",
+	})
 	RegisterEndpointMeta("POST", "/history/check-deleted", EndpointMeta{
 		Summary:     "检测B站视频是否已删除",
 		Tags:        tagHistory,

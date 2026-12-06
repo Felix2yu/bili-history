@@ -25,6 +25,8 @@ func RegisterHistoryRoutes(r *gin.RouterGroup) {
 		history.GET("/sqlite-version", getSQLiteVersion)
 		history.GET("/by_cid/:cid", getVideoByCID)
 		history.POST("/batch-remarks", batchGetRemarks)
+		history.GET("/remarks", listRemarks)
+		history.POST("/update-remark", updateRemark)
 		history.POST("/check-deleted", checkDeletedVideos)
 		history.POST("/deleted-status", getDeletedStatus)
 	}
@@ -231,6 +233,63 @@ func batchGetRemarks(c *gin.Context) {
 
 	results := database.BatchGetRemarksByBvid(bvids)
 	c.JSON(http.StatusOK, models.SuccessResponse(results))
+}
+
+// listRemarks 汇总各年度表里的非空备注，供前端「备注管理」页使用。
+func listRemarks(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	size, _ := strconv.Atoi(c.DefaultQuery("size", "10"))
+	rows, total, err := database.ListRemarks(page, size)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, models.ErrorResponse("读取备注失败: "+err.Error()))
+		return
+	}
+	if rows == nil {
+		rows = []database.RemarkRow{}
+	}
+	c.JSON(http.StatusOK, models.SuccessResponse(gin.H{
+		"records": rows,
+		"total":   total,
+		"size":    size,
+		"page":    page,
+	}))
+}
+
+// updateRemark 按 bvid + view_at 写入备注。
+func updateRemark(c *gin.Context) {
+	var body struct {
+		Bvid   string `json:"bvid"`
+		ViewAt int64  `json:"view_at"`
+		Remark string `json:"remark"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse("参数错误: "+err.Error()))
+		return
+	}
+	bvid := strings.TrimSpace(body.Bvid)
+	remark := strings.TrimSpace(body.Remark)
+	if bvid == "" || body.ViewAt <= 0 {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse("缺少 bvid 或 view_at"))
+		return
+	}
+	if len([]rune(remark)) > 2000 {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse("备注过长（最多 2000 字）"))
+		return
+	}
+	affected, err := database.UpdateRemark(bvid, body.ViewAt, remark)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, models.ErrorResponse("写入备注失败: "+err.Error()))
+		return
+	}
+	if affected == 0 {
+		c.JSON(http.StatusOK, models.ErrorResponse("没有找到这条观看记录"))
+		return
+	}
+	c.JSON(http.StatusOK, models.SuccessResponse(gin.H{
+		"bvid":    bvid,
+		"view_at": body.ViewAt,
+		"remark":  remark,
+	}))
 }
 
 func checkDeletedVideos(c *gin.Context) {

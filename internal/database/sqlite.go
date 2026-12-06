@@ -201,6 +201,7 @@ func (s *SQLiteDB) EnsureTableForYear(year int) error {
 			fmt.Sprintf("CREATE INDEX IF NOT EXISTS idx_%s_view_at ON %s (view_at);", tableName, tableName),
 			fmt.Sprintf("CREATE INDEX IF NOT EXISTS idx_%s_remark_time ON %s (remark_time);", tableName, tableName),
 			fmt.Sprintf("CREATE INDEX IF NOT EXISTS idx_%s_bvid ON %s (bvid);", tableName, tableName),
+			fmt.Sprintf("CREATE INDEX IF NOT EXISTS idx_%s_bvid_view_at ON %s (bvid, view_at DESC);", tableName, tableName),
 			fmt.Sprintf("CREATE INDEX IF NOT EXISTS idx_%s_tag_name ON %s (tag_name);", tableName, tableName),
 			fmt.Sprintf("CREATE INDEX IF NOT EXISTS idx_%s_main_category ON %s (main_category);", tableName, tableName),
 		}
@@ -259,7 +260,8 @@ func MigrateStatusColumn() {
 			}
 		}
 
-		// Ensure indexes exist
+		// Ensure indexes exist. The (bvid, view_at) composite serves the archive
+		// dedupe window function (PARTITION BY bvid ORDER BY view_at DESC).
 		indexesToEnsure := []string{"bvid", "tag_name", "main_category"}
 		for _, idxCol := range indexesToEnsure {
 			idxName := fmt.Sprintf("idx_%s_%s", tableName, idxCol)
@@ -272,6 +274,17 @@ func MigrateStatusColumn() {
 				} else {
 					utils.LogInfo("Migration: added %s index to %s", idxCol, tableName)
 				}
+			}
+		}
+		compositeIdx := fmt.Sprintf("idx_%s_bvid_view_at", tableName)
+		var compositeCount int
+		_ = db.GetDB().QueryRow("SELECT COUNT(*) FROM pragma_table_index(?) WHERE name=?", tableName, compositeIdx).Scan(&compositeCount)
+		if compositeCount == 0 {
+			_, err := db.GetDB().Exec(fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (bvid, view_at DESC)", compositeIdx, tableName))
+			if err != nil {
+				utils.LogWarning("Migration: failed to add bvid/view_at index to %s: %v", tableName, err)
+			} else {
+				utils.LogInfo("Migration: added bvid/view_at index to %s", tableName)
 			}
 		}
 	}

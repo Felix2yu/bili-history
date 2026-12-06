@@ -207,27 +207,27 @@ func TestClientHistoryDedupeAndCompositeCursor(t *testing.T) {
 	}
 }
 
-// A deduped page can be short even when older rows remain: three sessions of
-// one bvid collapse to one record, so the cursor must still advance.
+// Repeated sessions of one bvid collapse before paging, so a full page can be
+// reached from more raw rows than the limit and paging must still continue.
 func TestClientHistoryDedupeFullPageStillPages(t *testing.T) {
 	newHistoryFixture(t)
 	e := newAPI(t, RegisterClientRoutes)
 	base := time.Date(2009, time.March, 9, 10, 0, 0, 0, time.Local).Unix()
 	old := clientBvid("Q1")
-	older := clientBvid("Q2")
+	mid := clientBvid("Q2")
+	older := clientBvid("Q3")
 	for i := int64(0); i < 3; i++ {
 		insertClientRow(t, old, base-i, 10, 600, "video")
 	}
-	for i := int64(0); i < 2; i++ {
-		insertClientRow(t, older, base-3-i, 10, 600, "video")
-	}
+	insertClientRow(t, mid, base-3, 10, 600, "video")
+	insertClientRow(t, older, base-4, 10, 600, "video")
 	kw := `"keyword":"BVclientQ"`
 
 	first := expectStatus(t, e, "POST", "/api/client/history",
-		`{"limit":3,"year":2009,"dedupe":true,`+kw+`}`, 200, "success")
+		`{"limit":2,"year":2009,"dedupe":true,`+kw+`}`, 200, "success")
 	firstData := first.dataMap(t)
-	if n := len(dataArray(t, firstData["records"])); n != 1 {
-		t.Fatalf("deduped first page = %d records, want 1: %s", n, first.Data)
+	if n := len(dataArray(t, firstData["records"])); n != 2 {
+		t.Fatalf("deduped first page = %d records, want 2: %s", n, first.Data)
 	}
 	next := int64(firstData["next"].(float64))
 	nextBvid := firstData["next_bvid"].(string)
@@ -235,21 +235,28 @@ func TestClientHistoryDedupeFullPageStillPages(t *testing.T) {
 		t.Fatalf("deduped full page next = (%d,%q), want both set", next, nextBvid)
 	}
 
-	body := fmt.Sprintf(`{"limit":3,"year":2009,"dedupe":true,"cursor":%d,"cursor_bvid":%q,%s}`,
+	body := fmt.Sprintf(`{"limit":2,"year":2009,"dedupe":true,"cursor":%d,"cursor_bvid":%q,%s}`,
 		next, nextBvid, kw)
 	second := expectStatus(t, e, "POST", "/api/client/history", body, 200, "success")
 	seen := map[string]bool{}
+	counts := map[string]int{}
 	for _, raw := range append(dataArray(t, firstData["records"]), dataArray(t, second.dataMap(t)["records"])...) {
-		seen[raw.(map[string]interface{})["bvid"].(string)] = true
+		bvid := raw.(map[string]interface{})["bvid"].(string)
+		seen[bvid] = true
+		counts[bvid]++
 	}
-	if len(seen) != 2 || !seen[old] || !seen[older] {
-		t.Fatalf("paged deduped bvids = %v, want both %s and %s", seen, old, older)
+	if len(seen) != 3 || !seen[old] || !seen[mid] || !seen[older] {
+		t.Fatalf("paged deduped bvids = %v, want Q1/Q2/Q3", seen)
+	}
+	for b, n := range counts {
+		if n != 1 {
+			t.Fatalf("bvid %s appeared %d times, want 1", b, n)
+		}
 	}
 }
 
-// The cursor advances by raw rows consumed, so it must point at the limit-th
-// row of the pre-dedupe window. Using the displayed tail would skip rows when
-// an older year fills a page shortened by dedupe.
+// With global dedupe the cursor is the last displayed row, and paging still
+// reaches older-year rows without skipping them.
 func TestClientHistoryDedupeCursorFromPageNotRawTail(t *testing.T) {
 	newHistoryFixture(t)
 	e := newAPI(t, RegisterClientRoutes)
@@ -276,24 +283,23 @@ func TestClientHistoryDedupeCursorFromPageNotRawTail(t *testing.T) {
 	}
 	next := int64(firstData["next"].(float64))
 	if next != base-10 {
-		t.Fatalf("next = %d, want page tail %d (raw window tail is %d)", next, base-10, base-20)
+		t.Fatalf("next = %d, want displayed page tail %d", next, base-10)
 	}
 
 	body := fmt.Sprintf(`{"limit":2,"dedupe":true,"cursor":%d,%s}`, next, kw)
 	second := expectStatus(t, e, "POST", "/api/client/history", body, 200, "success")
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for _, raw := range append(dataArray(t, firstData["records"]), dataArray(t, second.dataMap(t)["records"])...) {
-		seen[raw.(map[string]interface{})["bvid"].(string)] = true
+		seen[raw.(map[string]interface{})["bvid"].(string)]++
 	}
-	if len(seen) != 3 || !seen[oldest] {
-		t.Fatalf("paged deduped bvids = %v, want P1/P2/P3 (no rows skipped)", seen)
+	if len(seen) != 3 || seen[oldest] != 1 {
+		t.Fatalf("paged deduped bvids = %v, want P1/P2/P3 each once (no skip, no repeat)", seen)
 	}
 }
 
-// Reproduces the production skip: the newer year has duplicate sessions of
-// one bvid, so dedupe shrinks its window and an older year's row fills the
-// page. The cursor must stay in the newer year, otherwise paging from the
-// displayed tail jumps backward and skips every remaining newer-year row.
+// A bvid with several sessions in the newer year must appear once, and older
+// year rows must still be reachable. Global dedupe keeps the cursor in the
+// deduplicated order so neither repeats nor skips occur.
 func TestClientHistoryDedupeDoesNotSkipNewerYear(t *testing.T) {
 	newHistoryFixture(t)
 	e := newAPI(t, RegisterClientRoutes)
@@ -307,33 +313,31 @@ func TestClientHistoryDedupeDoesNotSkipNewerYear(t *testing.T) {
 	insertClientRow(t, clientBvid("S3"), base-3, 10, 600, "video")
 	// Older year (2008): one row that would fill the dedupe-shortened page.
 	insertHistory(t, 2008, map[string]interface{}{
-		"bvid": clientBvid("S4"), "title": "客户端样本 S4", "author_name": "样本UP",
+		"bvid": clientBvid("S4"), "title": "客户端样本 " + clientBvid("S4"), "author_name": "样本UP",
 		"author_mid": int64(900001), "view_at": base - 100, "progress": 10,
 		"duration": 600, "business": "video",
 	})
 
-	// limit=3: raw window is [S1(base), S1(base-1), S2(base-2)], the oldest
-	// year's S4 is not in it, so the page is S1/S2 and the cursor must be S2.
+	// Global dedupe collapses S1's two sessions, so the newer year has three
+	// unique rows (S1/S2/S3). limit=3 returns all three; the cursor is S3 and
+	// never falls into the older year (S4 at base-100).
 	first := expectStatus(t, e, "POST", "/api/client/history",
 		`{"limit":3,"dedupe":true,`+kw+`}`, 200, "success")
 	firstData := first.dataMap(t)
 	next := int64(firstData["next"].(float64))
-	if next != base-2 {
-		t.Fatalf("next = %d, want raw[limit-1] view_at %d", next, base-2)
+	if next != base-3 {
+		t.Fatalf("next = %d, want deduped page tail S3 at %d", next, base-3)
 	}
-	if nb := firstData["next_bvid"].(string); nb != clientBvid("S2") {
-		t.Fatalf("next_bvid = %s, want %s", nb, clientBvid("S2"))
+	if nb := firstData["next_bvid"].(string); nb != clientBvid("S3") {
+		t.Fatalf("next_bvid = %s, want %s", nb, clientBvid("S3"))
 	}
 
-	// limit=2: the raw window is S1(base), S1(base-1); dedupe collapses S1
-	// and an older-year row (S2 is actually same year, so use the page tail).
-	// The important assertion is the cursor never lands on the older year.
-	second := expectStatus(t, e, "POST", "/api/client/history",
-		`{"limit":2,"dedupe":true,`+kw+`}`, 200, "success")
-	secondData := second.dataMap(t)
-	next2 := int64(secondData["next"].(float64))
-	if next2 < base-3 {
-		t.Fatalf("next = %d fell into the older year (base-100=%d)", next2, base-100)
+	// The older year's row is reachable on the following page, exactly once.
+	body := fmt.Sprintf(`{"limit":3,"dedupe":true,"cursor":%d,%s}`, next, kw)
+	second := expectStatus(t, e, "POST", "/api/client/history", body, 200, "success")
+	records := dataArray(t, second.dataMap(t)["records"])
+	if len(records) != 1 || records[0].(map[string]interface{})["bvid"] != clientBvid("S4") {
+		t.Fatalf("second page = %v, want only older-year S4", records)
 	}
 }
 
@@ -828,6 +832,264 @@ func TestClientTokenGuard(t *testing.T) {
 	if resp.Status != "success" {
 		t.Fatalf("authorized status = %q, message = %q", resp.Status, resp.Message)
 	}
+}
+
+// Paging with dedupe must visit each unique bvid exactly once. A cursor built
+// from raw rows re-emits a bvid whose older sessions sit past the cursor, so
+// this test fails on the raw-row-cursor implementation even though coverage
+// looks complete.
+func TestClientHistoryDedupePagingNoDuplicates(t *testing.T) {
+	newHistoryFixture(t)
+	e := newAPI(t, RegisterClientRoutes)
+	kw := `"keyword":"BVclientdup"`
+	base := time.Date(2009, time.June, 12, 10, 0, 0, 0, time.Local).Unix()
+	older := time.Date(2008, time.June, 12, 10, 0, 0, 0, time.Local).Unix()
+
+	// Newer year: repeated sessions of some bvids, interleaved with others.
+	rows := []struct {
+		bvid string
+		at   int64
+	}{
+		{clientBvid("dupA"), base}, {clientBvid("dupA"), base - 1}, {clientBvid("dupA"), base - 2},
+		{clientBvid("dupB"), base - 3}, {clientBvid("dupB"), base - 4},
+		{clientBvid("dupC"), base - 5}, {clientBvid("dupC"), base - 6},
+		{clientBvid("dupD"), base - 7},
+	}
+	for _, r := range rows {
+		insertClientRow(t, r.bvid, r.at, 10, 600, "video")
+	}
+	for _, suffix := range []string{"dupE", "dupF"} {
+		bvid := clientBvid(suffix)
+		insertHistory(t, 2008, map[string]interface{}{
+			"bvid": bvid, "title": "客户端样本 " + bvid, "author_name": "样本UP",
+			"author_mid": int64(900001), "view_at": older, "progress": 10,
+			"duration": 600, "business": "video",
+		})
+		older--
+	}
+
+	want := map[string]bool{
+		clientBvid("dupA"): true, clientBvid("dupB"): true, clientBvid("dupC"): true,
+		clientBvid("dupD"): true, clientBvid("dupE"): true, clientBvid("dupF"): true,
+	}
+
+	var cursor int64
+	var cursorBvid string
+	seen := map[string]int{}
+	prevView := int64(1<<62)
+	var prevBvid string
+	for page := 0; page < 100; page++ {
+		body := fmt.Sprintf(`{"limit":2,"dedupe":true,"cursor":%d,"cursor_bvid":%q,%s}`, cursor, cursorBvid, kw)
+		if cursor == 0 {
+			body = fmt.Sprintf(`{"limit":2,"dedupe":true,%s}`, kw)
+		}
+		resp := expectStatus(t, e, "POST", "/api/client/history", body, 200, "success")
+		data := resp.dataMap(t)
+		records := dataArray(t, data["records"])
+		for _, raw := range records {
+			m := raw.(map[string]interface{})
+			bvid := m["bvid"].(string)
+			seen[bvid]++
+			v := int64(m["view_at"].(float64))
+			if v > prevView || (v == prevView && bvid <= prevBvid) {
+				t.Errorf("page %d: cursor not monotonic: (%d,%s) after (%d,%s)", page, v, bvid, prevView, prevBvid)
+			}
+			prevView, prevBvid = v, bvid
+		}
+		next := int64(data["next"].(float64))
+		if next == 0 {
+			break
+		}
+		cursor = next
+		cursorBvid = data["next_bvid"].(string)
+	}
+	for b, n := range seen {
+		if n != 1 {
+			t.Errorf("bvid %s appeared %d times, want 1", b, n)
+		}
+	}
+	if len(seen) != len(want) {
+		t.Errorf("unique bvids = %d, want %d: got %v", len(seen), len(want), seen)
+	}
+	for b := range want {
+		if seen[b] == 0 {
+			t.Errorf("bvid %s missing", b)
+		}
+	}
+}
+
+
+// Raw paging (dedupe=false) must keep every session and page in monotonic
+// key order using the composite cursor. This path shares the cursor predicate
+// with the dedupe path, so a regression there must not break raw paging.
+func TestClientHistoryRawPagingMonotonic(t *testing.T) {
+	newHistoryFixture(t)
+	e := newAPI(t, RegisterClientRoutes)
+	base := time.Date(2009, time.June, 12, 10, 0, 0, 0, time.Local).Unix()
+	kw := `"keyword":"BVclientW"`
+	for i := int64(0); i < 7; i++ {
+		// Several sessions share one second to exercise the bvid tie-breaker.
+		insertClientRow(t, clientBvid(fmt.Sprintf("W%02d", i%3)), base-(i/3), 10, 600, "video")
+	}
+	var cursor int64
+	var cursorBvid string
+	counts := map[string]int{}
+	prevView := int64(1<<62)
+	var prevBvid string
+	for page := 0; page < 50; page++ {
+		body := fmt.Sprintf(`{"limit":2,"dedupe":false,"cursor":%d,"cursor_bvid":%q,%s}`, cursor, cursorBvid, kw)
+		if cursor == 0 {
+			body = fmt.Sprintf(`{"limit":2,"dedupe":false,%s}`, kw)
+		}
+		resp := expectStatus(t, e, "POST", "/api/client/history", body, 200, "success")
+		data := resp.dataMap(t)
+		records := dataArray(t, data["records"])
+		if len(records) == 0 {
+			break
+		}
+		for _, raw := range records {
+			m := raw.(map[string]interface{})
+			key := fmt.Sprintf("%s@%v", m["bvid"], m["view_at"])
+			counts[key]++
+			v := int64(m["view_at"].(float64))
+			bvid := m["bvid"].(string)
+			if v > prevView || (v == prevView && bvid <= prevBvid) {
+				t.Fatalf("page %d: key not monotonic: (%d,%s) after (%d,%s)", page, v, bvid, prevView, prevBvid)
+			}
+			prevView, prevBvid = v, bvid
+		}
+		next := int64(data["next"].(float64))
+		if next == 0 {
+			break
+		}
+		cursor = next
+		cursorBvid = data["next_bvid"].(string)
+	}
+	if len(counts) != 7 {
+		t.Fatalf("raw paging saw %d distinct sessions, want 7: %v", len(counts), counts)
+	}
+	for k, n := range counts {
+		if n != 1 {
+			t.Fatalf("session %s appeared %d times", k, n)
+		}
+	}
+}
+
+// Large-scale regression: production has ~37k rows with many repeated sessions
+// per bvid, heavy same-second clusters, and multiple year tables. This exercises
+// dedupe paging at that shape and asserts all three invariants at once:
+// every unique bvid is seen, none is seen twice, and keys are monotonic.
+func TestClientHistoryDedupePagingAtScale(t *testing.T) {
+	newHistoryFixture(t)
+	e := newAPI(t, RegisterClientRoutes)
+	conn := db(t)
+
+	const (
+		newerCount = 4000
+		olderCount = 3000
+		seedYear   = 2009
+		oldYear    = 2008
+	)
+	for _, year := range []int{seedYear, oldYear} {
+		ensureYear(t, year)
+	}
+	base := time.Date(2009, time.June, 12, 10, 0, 0, 0, time.Local).Unix()
+
+	insertStmt := fmt.Sprintf(`INSERT OR REPLACE INTO bilibili_history_%%d
+		(bvid, title, long_title, business, view_at, progress, duration, author_name, author_mid, oid, cid, dt)
+		VALUES (?, ?, ?, 'video', ?, 10, 600, '样本UP', 900001, ?, ?, ?)`)
+	tx, err := conn.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	seen := map[string]bool{}
+	for i := 0; i < newerCount; i++ {
+		bvid := fmt.Sprintf("BVstressN%05d", i)
+		seen[bvid] = true
+		// Many rows share the same second to mimic a bulk import.
+		at := base - int64(i%50)
+		st, _ := tx.Prepare(fmt.Sprintf(insertStmt, seedYear))
+		for s := 0; s < 2+(i%2); s++ {
+			if _, err := st.Exec(bvid, "压力 "+bvid, "压力 "+bvid, at-int64(s)*500, i*10+s, i*100+s, at-int64(s)*500); err != nil {
+				t.Fatal(err)
+			}
+		}
+		st.Close()
+	}
+	for i := 0; i < olderCount; i++ {
+		bvid := fmt.Sprintf("BVstressO%05d", i)
+		seen[bvid] = true
+		st, _ := tx.Prepare(fmt.Sprintf(insertStmt, oldYear))
+		at := base - 100000 - int64(i%40)
+		for s := 0; s < 2+(i%2); s++ {
+			if _, err := st.Exec(bvid, "压力 "+bvid, "压力 "+bvid, at-int64(s)*300, i*10+s, i*100+s, at-int64(s)*300); err != nil {
+				t.Fatal(err)
+			}
+		}
+		st.Close()
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	kw := `"keyword":"BVstress"`
+	var cursor int64
+	var cursorBvid string
+	counts := map[string]int{}
+	prevView := int64(1<<62)
+	var prevBvid string
+	pages := 0
+	for page := 0; page < 2000; page++ {
+		body := fmt.Sprintf(`{"limit":97,"dedupe":true,"cursor":%d,"cursor_bvid":%q,%s}`, cursor, cursorBvid, kw)
+		if cursor == 0 {
+			body = fmt.Sprintf(`{"limit":97,"dedupe":true,%s}`, kw)
+		}
+		resp := expectStatus(t, e, "POST", "/api/client/history", body, 200, "success")
+		data := resp.dataMap(t)
+		records := dataArray(t, data["records"])
+		if len(records) == 0 {
+			break
+		}
+		for _, raw := range records {
+			m := raw.(map[string]interface{})
+			bvid := m["bvid"].(string)
+			counts[bvid]++
+			v := int64(m["view_at"].(float64))
+			if v > prevView || (v == prevView && bvid <= prevBvid) {
+				t.Fatalf("page %d: key not monotonic: (%d,%s) after (%d,%s)", page, v, bvid, prevView, prevBvid)
+			}
+			prevView, prevBvid = v, bvid
+		}
+		next := int64(data["next"].(float64))
+		if next == 0 {
+			break
+		}
+		cursor = next
+		cursorBvid = data["next_bvid"].(string)
+		pages++
+	}
+	if len(counts) != len(seen) {
+		t.Fatalf("coverage: got %d unique bvids, want %d", len(counts), len(seen))
+	}
+	dups := 0
+	for b, n := range counts {
+		if n != 1 {
+			dups++
+			if dups <= 5 {
+				t.Errorf("bvid %s appeared %d times", b, n)
+			}
+		}
+	}
+	if dups > 0 {
+		t.Fatalf("%d bvids appeared more than once", dups)
+	}
+	for b := range seen {
+		if counts[b] != 1 {
+			t.Fatalf("bvid %s missing or duplicated", b)
+		}
+	}
+	t.Logf("scale test OK: %d unique bvids, %d pages, no dups, monotonic", len(counts), pages)
 }
 
 // doWithHeader is `do` plus one extra request header, for the token guard tests.

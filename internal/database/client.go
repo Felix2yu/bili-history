@@ -195,7 +195,7 @@ func ArchiveHistory(params ArchiveHistoryParams) (*models.ClientHistoryPage, err
 			if params.CursorBvid != "" {
 				// Continue strictly after (view_at, bvid) in newest-first order,
 				// so rows sharing the same second are neither skipped nor repeated.
-				where = append(where, "(view_at < ? OR (view_at = ? AND bvid < ?))")
+				where = append(where, "(view_at < ? OR (view_at = ? AND bvid > ?))")
 				args = append(args, params.Cursor, params.Cursor, params.CursorBvid)
 			} else {
 				where = append(where, "view_at < ?")
@@ -227,7 +227,7 @@ func ArchiveHistory(params ArchiveHistoryParams) (*models.ClientHistoryPage, err
 			where = append(where, "COALESCE(duration, 0) <= ?")
 			args = append(args, params.MaxDuration)
 		}
-		query := fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY view_at DESC LIMIT ?",
+		query := fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY view_at DESC, bvid ASC LIMIT ?",
 			clientVideoColumns, table, strings.Join(where, " AND "))
 		args = append(args, params.Limit)
 		rows, err := conn.Query(query, args...)

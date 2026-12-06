@@ -47,7 +47,7 @@ Bilibili 观看历史记录管理与分析工具
 
 ### 外部播放器同步（满屏）
 - `POST /api/watch-progress/query` 按 bvid 列表批量查询观看状态（≤500 个），`POST /api/watch-progress/ping` 检查连接
-- `POST /api/watch-progress/sync` 聚合接口：一次返回全部已看完/已看过的状态，每个 bvid 一条，只带 `bvid / watched / progress / duration / finished / view_at`。传 `since`（上次返回的 `server_at`）只取增量，`limit` 上限 10000。满屏用它替代逐页遍历整个归档
+- `POST /api/watch-progress/sync` 聚合接口：一次返回全部已看完/已看过的状态，每个 bvid 一条，只带 `bvid / watched / progress / duration / finished / view_at`。传 `since`（上次返回的 `server_at`）只取增量，`limit` 上限 100000。满屏用它替代逐页遍历整个归档
 - `POST /api/watch-progress/report` 上报单条播放进度，`POST /api/watch-progress/report-batch` 一次上报多条（≤100 条，逐条独立生效）
 - 只读客户端通道，供满屏的历史页读取归档：
   - `POST /api/client/recent` 继续观看：已开始但未看完的视频，同一视频只出现一次，取最新进度

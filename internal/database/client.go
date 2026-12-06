@@ -253,6 +253,10 @@ func ArchiveHistory(params ArchiveHistoryParams) (*models.ClientHistoryPage, err
 	if len(merged) == 0 {
 		return page, nil
 	}
+	// Keep the raw, newest-first page before dedupe. Dedupe can shrink a full
+	// page below Limit even though older rows remain, so the continuation cursor
+	// must come from what was read, not from what survived dedupe.
+	raw := merged
 	// Dedupe keeps the newest session per bvid. The list is already newest-first,
 	// so the first occurrence is the one to keep.
 	if params.Dedupe {
@@ -271,8 +275,8 @@ func ArchiveHistory(params ArchiveHistoryParams) (*models.ClientHistoryPage, err
 		merged = merged[:params.Limit]
 	}
 	page.Records = merged
-	if len(merged) == params.Limit {
-		last := merged[len(merged)-1]
+	if len(raw) >= params.Limit {
+		last := raw[len(raw)-1]
 		page.Next = last.ViewAt
 		page.NextBvid = last.Bvid
 	}

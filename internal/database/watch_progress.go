@@ -10,6 +10,12 @@ import (
 	"bilibili-history-go/internal/utils"
 )
 
+// maxWatchSyncRows is the hard ceiling on one aggregate read. The production
+// archive has tens of thousands of distinct bvids, so the old 10k cap silently
+// truncated a full sync; the ceiling now covers that scale while still bounding
+// one response.
+const maxWatchSyncRows = 100000
+
 // BatchGetWatchProgress returns the most recent viewing state for each requested
 // bvid. A row in any year table counts as watched; progress == -1 marks a
 // completed play and is normalized to the recorded duration.
@@ -87,8 +93,8 @@ func WatchSyncPage(since int64, limit int) (*models.WatchSyncPage, error) {
 	if conn == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
-	if limit <= 0 || limit > 10000 {
-		limit = 10000
+	if limit <= 0 || limit > maxWatchSyncRows {
+		limit = maxWatchSyncRows
 	}
 	page := &models.WatchSyncPage{Records: []models.WatchProgress{}}
 	states := make(map[string]models.WatchProgress)

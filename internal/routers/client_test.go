@@ -184,6 +184,76 @@ func TestClientHistoryDedupeAndCompositeCursor(t *testing.T) {
 	}
 }
 
+// A deduped page can be short even when older rows remain: three sessions of
+// one bvid collapse to one record, so the cursor must come from the raw page.
+func TestClientHistoryDedupeFullPageStillPages(t *testing.T) {
+	newHistoryFixture(t)
+	e := newAPI(t, RegisterClientRoutes)
+	base := time.Date(2009, time.March, 9, 10, 0, 0, 0, time.Local).Unix()
+	old := clientBvid("Q1")
+	older := clientBvid("Q2")
+	for i := int64(0); i < 3; i++ {
+		insertClientRow(t, old, base-i, 10, 600, "video")
+	}
+	for i := int64(0); i < 2; i++ {
+		insertClientRow(t, older, base-3-i, 10, 600, "video")
+	}
+	kw := `"keyword":"BVclientQ"`
+
+	first := expectStatus(t, e, "POST", "/api/client/history",
+		`{"limit":3,"year":2009,"dedupe":true,`+kw+`}`, 200, "success")
+	firstData := first.dataMap(t)
+	if n := len(dataArray(t, firstData["records"])); n != 1 {
+		t.Fatalf("deduped first page = %d records, want 1: %s", n, first.Data)
+	}
+	next := int64(firstData["next"].(float64))
+	nextBvid := firstData["next_bvid"].(string)
+	if next == 0 || nextBvid == "" {
+		t.Fatalf("deduped full page next = (%d,%q), want both set", next, nextBvid)
+	}
+
+	body := fmt.Sprintf(`{"limit":3,"year":2009,"dedupe":true,"cursor":%d,"cursor_bvid":%q,%s}`,
+		next, nextBvid, kw)
+	second := expectStatus(t, e, "POST", "/api/client/history", body, 200, "success")
+	seen := map[string]bool{}
+	for _, raw := range append(dataArray(t, firstData["records"]), dataArray(t, second.dataMap(t)["records"])...) {
+		seen[raw.(map[string]interface{})["bvid"].(string)] = true
+	}
+	if len(seen) != 2 || !seen[old] || !seen[older] {
+		t.Fatalf("paged deduped bvids = %v, want both %s and %s", seen, old, older)
+	}
+}
+
+func TestClientGETCacheSendsETagAnd304(t *testing.T) {
+	newHistoryFixture(t)
+	e := newAPI(t, RegisterClientRoutes)
+
+	firstReq := httptest.NewRequest("GET", "/api/client/summary?year=2009", nil)
+	first := httptest.NewRecorder()
+	e.ServeHTTP(first, firstReq)
+	if first.Code != http.StatusOK {
+		t.Fatalf("first summary = %d, want 200", first.Code)
+	}
+	etag := first.Header().Get("ETag")
+	if etag == "" {
+		t.Fatalf("first summary has no ETag: %v", first.Header())
+	}
+	if cache := first.Header().Get("Cache-Control"); cache == "" {
+		t.Fatal("first summary has no Cache-Control")
+	}
+
+	secondReq := httptest.NewRequest("GET", "/api/client/summary?year=2009", nil)
+	secondReq.Header.Set("If-None-Match", etag)
+	second := httptest.NewRecorder()
+	e.ServeHTTP(second, secondReq)
+	if second.Code != http.StatusNotModified {
+		t.Fatalf("conditional summary = %d, want 304: %s", second.Code, second.Body.String())
+	}
+	if second.Body.Len() != 0 {
+		t.Fatalf("304 body = %q, want empty", second.Body.String())
+	}
+}
+
 func TestClientHistoryKeywordAndValidation(t *testing.T) {
 	newHistoryFixture(t)
 	e := newAPI(t, RegisterClientRoutes)

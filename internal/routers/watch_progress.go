@@ -22,7 +22,7 @@ import (
 
 const (
 	maxWatchProgressIDs   = 500
-	maxWatchSyncLimit     = 10000
+	maxWatchSyncLimit     = 100000
 	maxReportBatchItems   = 100
 )
 

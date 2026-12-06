@@ -108,7 +108,7 @@ func RecentWatch(limit int) ([]models.ClientVideo, error) {
 		query := fmt.Sprintf(`SELECT %s FROM %s
 			WHERE progress > 0 AND bvid != '' AND %s
 			  AND NOT (progress = -1 OR (duration > 0 AND progress >= duration))
-			ORDER BY view_at DESC LIMIT ?`, clientVideoColumns, table, excludedBusinessSQL())
+			ORDER BY view_at DESC, bvid ASC LIMIT ?`, clientVideoColumns, table, excludedBusinessSQL())
 		rows, err := GetSQLiteDB().GetDB().Query(query, limit*3)
 		if err != nil {
 			continue
@@ -125,7 +125,12 @@ func RecentWatch(limit int) ([]models.ClientVideo, error) {
 			merged = append(merged, item)
 		}
 	}
-	sort.SliceStable(merged, func(i, j int) bool { return merged[i].ViewAt > merged[j].ViewAt })
+	sort.SliceStable(merged, func(i, j int) bool {
+		if merged[i].ViewAt != merged[j].ViewAt {
+			return merged[i].ViewAt > merged[j].ViewAt
+		}
+		return merged[i].Bvid < merged[j].Bvid
+	})
 	if len(merged) > limit {
 		merged = merged[:limit]
 	}
@@ -401,7 +406,7 @@ func WatchLaterPage(params WatchLaterParams) (*models.ClientWatchLaterPage, erro
 	queryArgs := append(append([]interface{}{}, args...), params.Size, (params.Page-1)*params.Size)
 	rows, err := conn.Query(`SELECT bvid, COALESCE(title, ''), COALESCE(pic, ''), COALESCE(owner_name, ''),
 			COALESCE(duration, 0), COALESCE(add_at, 0), COALESCE(view, 0), COALESCE(tname, '')
-		FROM watchlater_videos WHERE `+condition+` ORDER BY add_at DESC LIMIT ? OFFSET ?`, queryArgs...)
+		FROM watchlater_videos WHERE `+condition+` ORDER BY add_at DESC, bvid ASC LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -466,7 +471,7 @@ func FavoriteContents(mediaID int64, page, size int) ([]models.ClientFavoriteIte
 	rows, err := conn.Query(`SELECT COALESCE(NULLIF(bvid, ''), COALESCE(bv_id, '')), COALESCE(title, ''),
 			COALESCE(cover, ''), COALESCE(creator_name, ''), COALESCE(upper_mid, 0),
 			COALESCE(duration, 0), COALESCE(fav_time, 0)
-		FROM favorites_content WHERE media_id = ? ORDER BY fav_time DESC LIMIT ? OFFSET ?`,
+		FROM favorites_content WHERE media_id = ? ORDER BY fav_time DESC, COALESCE(NULLIF(bvid, ''), COALESCE(bv_id, '')) ASC LIMIT ? OFFSET ?`,
 		mediaID, size, (page-1)*size)
 	if err != nil {
 		return items, 0, err

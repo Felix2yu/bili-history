@@ -123,7 +123,7 @@ func GetHistoryPage(params HistoryQueryParams) (*models.PagedResponse, []int, er
 
 	finalQuery := fmt.Sprintf(`
 		SELECT %s FROM (%s)
-		ORDER BY view_at %s
+		ORDER BY view_at %s, bvid ASC
 		LIMIT ? OFFSET ?
 	`, historyColumns, baseQuery, sortDir)
 
@@ -296,7 +296,7 @@ func SearchHistory(params HistorySearchParams) (*models.PagedResponse, []int, er
 
 	query := fmt.Sprintf(`
 		SELECT %s FROM (%s)
-		ORDER BY view_at %s
+		ORDER BY view_at %s, bvid ASC
 		LIMIT ? OFFSET ?
 	`, historyColumns, baseQuery, sortDir)
 
@@ -790,7 +790,7 @@ func BatchGetRemarksByBvid(bvids []string) map[string]map[string]interface{} {
 			continue
 		}
 
-		query := fmt.Sprintf("SELECT bvid, remark, remark_time FROM %s WHERE bvid IN (%s) AND remark IS NOT NULL AND remark != '' ORDER BY view_at DESC", tableName, inClause)
+		query := fmt.Sprintf("SELECT bvid, remark, remark_time FROM %s WHERE bvid IN (%s) AND remark IS NOT NULL AND remark != '' ORDER BY view_at DESC, remark_time DESC", tableName, inClause)
 		rows, err := conn.Query(query, args...)
 		if err != nil {
 			continue

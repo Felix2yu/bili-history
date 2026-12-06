@@ -52,7 +52,7 @@ func BatchGetWatchProgress(bvids []string) (map[string]models.WatchProgress, err
 		rows, err := conn.Query(fmt.Sprintf(`
 			SELECT bvid, progress, duration, view_at FROM %s
 			WHERE bvid IN (%s) AND COALESCE(business, '') NOT IN ('live', 'article', 'article-list')
-			ORDER BY view_at DESC
+			ORDER BY view_at DESC, id DESC
 		`, tableName, inClause), args...)
 		if err != nil {
 			continue
@@ -112,7 +112,7 @@ func WatchSyncPage(since int64, limit int) (*models.WatchSyncPage, error) {
 		rows, err := conn.Query(fmt.Sprintf(`
 			SELECT bvid, progress, duration, view_at FROM %s
 			WHERE bvid != '' AND view_at >= ? AND %s
-			ORDER BY view_at DESC`, tableName, excludedBusinessSQL()), since)
+			ORDER BY view_at DESC, id DESC`, tableName, excludedBusinessSQL()), since)
 		if err != nil {
 			continue
 		}

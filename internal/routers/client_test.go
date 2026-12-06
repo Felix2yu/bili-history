@@ -88,6 +88,29 @@ func TestClientRecentSkipsFinishedAndDedupes(t *testing.T) {
 	}
 }
 
+// Rows sharing one second must not make the candidate window at the LIMIT
+// boundary nondeterministic: the SQL order and the Go tie-breaker must agree.
+func TestClientRecentSameSecondTieBreaker(t *testing.T) {
+	newHistoryFixture(t)
+	e := newAPI(t, RegisterClientRoutes)
+	at := time.Now().Add(2 * time.Hour).Unix()
+	small := clientBvid("T1")
+	large := clientBvid("T2")
+	insertClientRow(t, large, at, 30, 600, "video")
+	insertClientRow(t, small, at, 30, 600, "video")
+
+	for i := 0; i < 3; i++ {
+		resp := expectStatus(t, e, "POST", "/api/client/recent", `{"limit":1}`, 200, "success")
+		records := dataArray(t, resp.dataMap(t)["records"])
+		if len(records) != 1 {
+			t.Fatalf("run %d: 继续观看 = %d records, want 1", i, len(records))
+		}
+		if got := records[0].(map[string]interface{})["bvid"]; got != small {
+			t.Fatalf("run %d: first bvid = %v, want %s (deterministic tie-break)", i, got, small)
+		}
+	}
+}
+
 func TestClientHistoryCursorPages(t *testing.T) {
 	newHistoryFixture(t)
 	e := newAPI(t, RegisterClientRoutes)

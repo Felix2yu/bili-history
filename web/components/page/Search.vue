@@ -52,7 +52,7 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { searchBiliHistory2024, batchGetRemarks } from '~/utils/api';
+import { searchBiliHistory2024 } from '~/utils/api';
 import SearchBar from '../SearchBar.vue';
 import VideoRecord from '../VideoRecord.vue';
 import Pagination from '../Pagination.vue';
@@ -68,6 +68,20 @@ const size = ref(30);
 const totalPages = ref(0);
 const totalResults = ref(0);
 const remarkData = ref({}); // 存储备注数据
+
+const collectRemarks = (list) => {
+  const map = {};
+  for (const record of list) {
+    if (!record?.bvid || !record.remark) continue;
+    map[`${record.bvid}_${record.view_at}`] = {
+      bvid: record.bvid,
+      view_at: record.view_at,
+      remark: record.remark,
+      remark_time: record.remark_time
+    };
+  }
+  return map;
+};
 
 // 搜索相关变量
 const keyword = ref(''); // 初始化为空字符串
@@ -124,17 +138,8 @@ const fetchSearchResults = async () => {
       totalPages.value = Math.ceil(response.data.data.total / size.value);
       totalResults.value = response.data.data.total;
 
-      // 批量获取备注
-      if (records.value.length > 0) {
-        const batchRecords = records.value.map((record) => ({
-          bvid: record.bvid,
-          view_at: record.view_at
-        }));
-        const remarksResponse = await batchGetRemarks(batchRecords);
-        if (remarksResponse.data.status === 'success') {
-          remarkData.value = remarksResponse.data.data;
-        }
-      }
+      // 备注已在列表响应里（records 含 remark / remark_time），无需再请求
+      remarkData.value = collectRemarks(records.value);
     }
   } catch (error) {
     console.error('搜索失败:', error);

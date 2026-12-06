@@ -537,9 +537,8 @@ import { useAsyncData } from '#imports';
 import {
   getBiliHistory2024,
   getMainCategories,
-  getDailyStats,
+  getDailyStatsBatch,
   batchDeleteHistory,
-  batchGetRemarks,
   getLoginStatus,
   updateBiliHistoryRealtime,
   checkVideoDownload,
@@ -635,6 +634,21 @@ const total = ref(0);
 const sortOrder = ref(0);
 const size = ref(props.pageSize);
 const remarkData = ref({}); // 存储备注数据
+
+// 列表响应本身带 remark / remark_time，直接按 VideoRecord 的键格式建索引。
+const collectRemarks = (list) => {
+  const map = {};
+  for (const record of list) {
+    if (!record?.bvid || !record.remark) continue;
+    map[`${record.bvid}_${record.view_at}`] = {
+      bvid: record.bvid,
+      view_at: record.view_at,
+      remark: record.remark,
+      remark_time: record.remark_time
+    };
+  }
+  return map;
+};
 let abortController = null; // 用于取消过期请求
 let fetchId = 0; // 请求序列号，防止旧响应覆盖新数据
 const downloadedVideos = ref(new Set()); // 存储已下载视频的 BV 号集合
@@ -940,7 +954,6 @@ const batchCheckFavorites = async () => {
 
     if (oids.length === 0) return;
 
-    console.log('批量检查视频收藏状态:', oids);
     const response = await batchCheckFavoriteStatus({ oids }); // 直接传递数组
 
     if (response.data && response.data.status === 'success') {
@@ -956,7 +969,6 @@ const batchCheckFavorites = async () => {
         };
       });
 
-      console.log('收藏状态数据:', favoriteStatus.value);
     }
   } catch (error) {
     console.error('批量检查收藏状态失败:', error);
@@ -982,7 +994,8 @@ const fetchHistoryByDateRange = async () => {
     if (props.currentDate && props.currentDate.length === 8) {
       effectiveDateRange = `${props.currentDate}-${props.currentDate}`;
       effectivePage = 1;
-      effectiveSize = 9999;
+      // 单日视图：取这一天的全部记录。后端单页上限 2000，正常一天远低于此。
+      effectiveSize = 2000;
     }
 
     const response = await getBiliHistory2024(
@@ -1014,18 +1027,11 @@ const fetchHistoryByDateRange = async () => {
           bvid: record.bvid,
           view_at: record.view_at
         }));
-        // 并行获取备注、下载状态、收藏状态
-        await Promise.all([
-          batchGetRemarks(batchRecords)
-            .then((res) => {
-              if (res.data.status === 'success') {
-                remarkData.value = res.data.data;
-              }
-            })
-            .catch(() => {}),
-          batchCheckDownloadStatus(),
-          batchCheckFavorites()
-        ]);
+        // 备注直接由列表响应提供（records 已含 remark / remark_time），
+        // 过去再发一次 batch-remarks：实测上行 490KB 换回 1.5KB，纯冗余。
+        remarkData.value = collectRemarks(records.value);
+        // 并行获取下载状态、收藏状态
+        await Promise.all([batchCheckDownloadStatus(), batchCheckFavorites()]);
       }
     }
   } catch (error) {
@@ -1114,44 +1120,57 @@ watch(
 );
 
 // 获取每日统计数据
-const fetchDailyStats = async (timestamp) => {
-  if (!timestamp) return;
+//
+// 之前是「页面上每个不同日期各发一次请求」：首页一屏 9999 条跨 189 天，就是
+// 189 次整表扫描。现在把所有缺失日期按年份分组，一次批量请求取回。
+const dailyStatsPending = ref(new Set());
 
-  try {
+const fetchDailyStatsBatch = async (timestamps) => {
+  // 按年份收集缺失日期（MMDD）
+  const byYear = new Map();
+  for (const timestamp of timestamps) {
+    if (!timestamp) continue;
     const date = new Date(timestamp * 1000);
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, '0');
     const day = String(date.getDate()).padStart(2, '0');
-    const dateStr = `${month}${day}`;
-
-    // 如果已经有这个日期的数据，就不重复获取
     const dateKey = `${year}-${month}-${day}`;
-    if (dailyStats.value[dateKey]) return;
+    if (dailyStats.value[dateKey] || dailyStatsPending.value.has(dateKey)) continue;
 
-    const response = await getDailyStats(dateStr, year);
-    if (response.data.status === 'success') {
-      dailyStats.value[dateKey] = response.data.data;
-    }
-  } catch (error) {
-    console.error('获取每日统计数据失败:', error);
+    const mdd = `${month}${day}`;
+    if (!byYear.has(year)) byYear.set(year, []);
+    byYear.get(year).push(mdd);
+    dailyStatsPending.value.add(dateKey);
   }
+  if (byYear.size === 0) return;
+
+  await Promise.all(
+    Array.from(byYear.entries()).map(async ([year, dates]) => {
+      // 同一天可能重复出现（多条记录），后端只关心唯一日期
+      const uniqueDates = Array.from(new Set(dates));
+      try {
+        const response = await getDailyStatsBatch(year, uniqueDates);
+        const days = response.data?.data?.days || {};
+        for (const [mdd, stat] of Object.entries(days)) {
+          dailyStats.value[`${year}-${mdd.slice(0, 2)}-${mdd.slice(2)}`] = stat;
+        }
+      } catch (error) {
+        console.error('批量获取每日统计数据失败:', error);
+      } finally {
+        for (const mdd of uniqueDates) {
+          dailyStatsPending.value.delete(`${year}-${mdd.slice(0, 2)}-${mdd.slice(2)}`);
+        }
+      }
+    })
+  );
 };
 
-// 监听记录变化，获取所有不同日期的统计数据
+// 监听记录变化，一次性补全缺失日期的统计
 watch(
   () => records.value,
   (newRecords) => {
     if (newRecords && newRecords.length > 0) {
-      // 获取所有不同日期的时间戳
-      const uniqueDates = new Set();
-      newRecords.forEach((record) => {
-        const date = new Date(record.view_at * 1000);
-        const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-        if (!uniqueDates.has(dateKey)) {
-          uniqueDates.add(dateKey);
-          fetchDailyStats(record.view_at);
-        }
-      });
+      fetchDailyStatsBatch(newRecords.map((record) => record.view_at));
     } else {
       dailyStats.value = {};
     }
@@ -1347,24 +1366,9 @@ onMounted(async () => {
   await historyPromise;
 
   if (isLoggedIn.value && records.value.length > 0) {
-    const batchRecords = records.value.map((record) => ({
-      bvid: record.bvid,
-      view_at: record.view_at
-    }));
-    // 并行获取备注、下载状态、收藏状态
-    await Promise.all([
-      batchGetRemarks(batchRecords)
-        .then((res) => {
-          if (res.data.status === 'success') {
-            remarkData.value = res.data.data;
-          }
-        })
-        .catch(() => {
-          // 备注批量获取失败不阻断主流程，列表照常展示
-        }),
-      batchCheckDownloadStatus(),
-      batchCheckFavorites()
-    ]);
+    // 备注已在列表响应里，无需额外请求
+    remarkData.value = collectRemarks(records.value);
+    await Promise.all([batchCheckDownloadStatus(), batchCheckFavorites()]);
   }
 });
 

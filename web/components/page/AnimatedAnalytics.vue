@@ -99,8 +99,8 @@
             <p class="text-sm text-gray-600 dark:text-gray-400">
               {{
                 loading && viewingData === null
-                  ? '首次加载数据可能需要30秒到1分钟，具体加载时间取决于数据量'
-                  : '正在从缓存加载数据，预计3-5秒'
+                  ? '正在聚合年度数据，首次计算需要几秒'
+                  : '正在从缓存加载数据'
               }}
             </p>
           </div>
@@ -110,7 +110,7 @@
       <!-- 所有分析页面 -->
       <ClientOnly>
         <div class="space-y-10">
-          <OverviewPage :viewing-data="monthlyStatsData" />
+          <OverviewPage :viewing-data="monthlyStatsData" :behavior-data="viewingOverviewData" />
           <TimeAnalysisPage :viewing-data="timeSlotsData" :selected-year="selectedYear" />
           <TimeDistributionPage :viewing-data="weeklyStatsData" />
           <MonthlyPage :viewing-data="monthlyStatsData" />
@@ -135,18 +135,7 @@
 <script setup>
 import { ref, watch, onMounted } from 'vue';
 import {
-  getViewingMonthlyStats,
-  getViewingWeeklyStats,
-  getViewingTimeSlots,
-  getViewingContinuity,
-  getViewingWatchCounts,
-  getViewingCompletionRates,
-  getViewingAuthorCompletion,
-  getViewingTagAnalysis,
-  getViewingDurationAnalysis,
-  getLikesAnalysis,
-  getFavoritesAnalysis,
-  getWatchLaterAnalysis
+  getViewingBundle
 } from '~/utils/api';
 import OverviewPage from '../analytics/pages/OverviewPage.vue';
 import StreakPage from '../analytics/pages/StreakPage.vue';
@@ -199,127 +188,53 @@ const authorCompletionData = ref(null);
 const tagAnalysisData = ref(null);
 const durationAnalysisData = ref(null);
 const viewingData = ref(null);
+const viewingOverviewData = ref(null);
 const likesAnalysisData = ref(null);
 const favoritesAnalysisData = ref(null);
 const watchLaterAnalysisData = ref(null);
 
 // 加载所有数据
+//
+// 之前是 12 个接口并发（其中一个 monthly-stats 还因为取年份的顺序被请求两次），
+// 每个接口都要扫一遍当年的年份表。现在后端把全部模块聚合成
+// GET /viewing/overview?year=，前端只发一次请求。
 const loadAllData = async (forceRefresh = false) => {
   if (loading.value) return;
   loading.value = true;
 
   try {
-    const promises = [];
+    const response = await getViewingBundle(selectedYear.value, !forceRefresh);
+    if (response.data?.status !== 'success') {
+      console.error('加载分析数据失败:', response.data?.message);
+      return;
+    }
 
-    // 获取可用年份（必须先执行）
+    const bundle = response.data.data || {};
     if (!availableYears.value.length || forceRefresh) {
-      const yearResponse = await getViewingMonthlyStats(selectedYear.value, true);
-      if (yearResponse.data.status === 'success' && yearResponse.data.data.available_years) {
-        availableYears.value = yearResponse.data.data.available_years;
-        if (!availableYears.value.includes(selectedYear.value)) {
-          selectedYear.value = availableYears.value[0];
-        }
+      availableYears.value = bundle.available_years || [];
+      if (availableYears.value.length && !availableYears.value.includes(selectedYear.value)) {
+        selectedYear.value = availableYears.value[0];
       }
     }
 
-    // 并行加载所有分析数据
-    if (!monthlyStatsData.value || forceRefresh) {
-      promises.push(
-        getViewingMonthlyStats(selectedYear.value, true).then((res) => {
-          if (res.data.status === 'success') monthlyStatsData.value = res.data.data;
-        })
-      );
-    }
+    monthlyStatsData.value = bundle.monthly_stats;
+    viewingData.value = bundle.monthly_stats;
+    weeklyStatsData.value = bundle.weekly_stats;
+    timeSlotsData.value = bundle.time_slots;
+    continuityData.value = bundle.continuity;
+    viewingOverviewData.value = bundle.overview;
+    watchCountsData.value = bundle.watch_counts;
+    completionRatesData.value = bundle.completion_rates;
+    authorCompletionData.value = bundle.author_completion;
+    tagAnalysisData.value = bundle.tag_analysis;
+    durationAnalysisData.value = bundle.duration_analysis;
+    likesAnalysisData.value = bundle.likes_analysis;
+    favoritesAnalysisData.value = bundle.favorites_analysis;
+    watchLaterAnalysisData.value = bundle.watchlater_analysis;
 
-    if (!timeSlotsData.value || forceRefresh) {
-      promises.push(
-        getViewingTimeSlots(selectedYear.value, true).then((res) => {
-          if (res.data.status === 'success') timeSlotsData.value = res.data.data;
-        })
-      );
+    if (bundle.errors) {
+      console.error('部分分析模块加载失败:', bundle.errors);
     }
-
-    if (!weeklyStatsData.value || forceRefresh) {
-      promises.push(
-        getViewingWeeklyStats(selectedYear.value, true).then((res) => {
-          if (res.data.status === 'success') weeklyStatsData.value = res.data.data;
-        })
-      );
-    }
-
-    if (!continuityData.value || forceRefresh) {
-      promises.push(
-        getViewingContinuity(selectedYear.value, true).then((res) => {
-          if (res.data.status === 'success') continuityData.value = res.data.data;
-        })
-      );
-    }
-
-    if (!watchCountsData.value || forceRefresh) {
-      promises.push(
-        getViewingWatchCounts(selectedYear.value, true).then((res) => {
-          if (res.data.status === 'success') watchCountsData.value = res.data.data;
-        })
-      );
-    }
-
-    if (!completionRatesData.value || forceRefresh) {
-      promises.push(
-        getViewingCompletionRates(selectedYear.value, true).then((res) => {
-          if (res.data.status === 'success') completionRatesData.value = res.data.data;
-        })
-      );
-    }
-
-    if (!authorCompletionData.value || forceRefresh) {
-      promises.push(
-        getViewingAuthorCompletion(selectedYear.value, true).then((res) => {
-          if (res.data.status === 'success') authorCompletionData.value = res.data.data;
-        })
-      );
-    }
-
-    if (!tagAnalysisData.value || forceRefresh) {
-      promises.push(
-        getViewingTagAnalysis(selectedYear.value, true).then((res) => {
-          if (res.data.status === 'success') tagAnalysisData.value = res.data.data;
-        })
-      );
-    }
-
-    if (!durationAnalysisData.value || forceRefresh) {
-      promises.push(
-        getViewingDurationAnalysis(selectedYear.value, true).then((res) => {
-          if (res.data.status === 'success') durationAnalysisData.value = res.data.data;
-        })
-      );
-    }
-
-    if (!likesAnalysisData.value || forceRefresh) {
-      promises.push(
-        getLikesAnalysis().then((res) => {
-          if (res.data.status === 'success') likesAnalysisData.value = res.data.data;
-        })
-      );
-    }
-
-    if (!favoritesAnalysisData.value || forceRefresh) {
-      promises.push(
-        getFavoritesAnalysis().then((res) => {
-          if (res.data.status === 'success') favoritesAnalysisData.value = res.data.data;
-        })
-      );
-    }
-
-    if (!watchLaterAnalysisData.value || forceRefresh) {
-      promises.push(
-        getWatchLaterAnalysis().then((res) => {
-          if (res.data.status === 'success') watchLaterAnalysisData.value = res.data.data;
-        })
-      );
-    }
-
-    await Promise.all(promises);
   } catch (error) {
     console.error('加载数据失败:', error);
   } finally {
@@ -341,6 +256,7 @@ const handleForceRefresh = async () => {
   tagAnalysisData.value = null;
   durationAnalysisData.value = null;
   viewingData.value = null;
+  viewingOverviewData.value = null;
   likesAnalysisData.value = null;
   favoritesAnalysisData.value = null;
   watchLaterAnalysisData.value = null;

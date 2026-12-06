@@ -610,8 +610,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue';
-import { getViewingBehavior } from '~/utils/api';
+import { computed } from 'vue';
 import { formatDurationShort } from '~/utils/format';
 import { normalizeImageUrl } from '~/utils/imageUrl';
 import HtmlHeatmap from './HtmlHeatmap.vue';
@@ -622,10 +621,17 @@ const props = defineProps({
   viewingData: {
     type: Object,
     required: true
+  },
+  // 观看行为总览（含 report 文案），由父级从聚合响应里传下来。
+  // 本组件以前自己请求 /viewing/viewing/ —— 该路径不存在，一直 404，
+  // 导致结论文案从未渲染；现在不再单独发请求。
+  behaviorData: {
+    type: Object,
+    default: null
   }
 });
 
-const viewingBehaviorData = ref(null);
+const viewingBehaviorData = computed(() => props.behaviorData || null);
 
 const formatInsightText = (text) => {
   if (!text) return '';
@@ -648,32 +654,4 @@ const maxWeekdayCount = computed(() => {
   if (!props.viewingData?.weekday_distribution?.length) return 1;
   return Math.max(...props.viewingData.weekday_distribution.map((d) => d.count), 1);
 });
-
-const fetchViewingBehavior = async (year) => {
-  if (!year) return;
-  try {
-    const response = await getViewingBehavior(year, true);
-    if (response.data && response.data.status === 'success') {
-      viewingBehaviorData.value = response.data.data;
-    }
-  } catch (error) {
-    console.error('获取观看行为数据失败:', error);
-  }
-};
-
-onMounted(() => {
-  if (props.viewingData?.year) {
-    fetchViewingBehavior(props.viewingData.year);
-  }
-});
-
-watch(
-  () => props.viewingData?.year,
-  (newYear) => {
-    if (newYear) {
-      fetchViewingBehavior(newYear);
-    }
-  },
-  { immediate: true }
-);
 </script>

@@ -119,7 +119,7 @@
               :selected-year="selectedYear"
               :current-date="currentDate"
               :page="1"
-              :page-size="9999"
+              :page-size="30"
               :layout="layout"
               :date="date"
               :category="category"

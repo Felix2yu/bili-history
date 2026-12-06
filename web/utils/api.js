@@ -146,62 +146,11 @@ export const getMainCategories = () => {
   return instance.get(`/categories/main-categories`);
 };
 
-// 标题分析相关接口已拆分为以下独立接口：
-// - getTitleKeywordAnalysis: 关键词分析
-// - getTitleLengthAnalysis: 长度分析
-// - getTitleSentimentAnalysis: 情感分析
-// - getTitleTrendAnalysis: 趋势分析
-// - getTitleInteractionAnalysis: 互动分析
 
-// 获取标题关键词分析
-export const getTitleKeywordAnalysis = (year, useCache = true) => {
-  return instance.get(`/title/keyword-analysis`, {
-    params: {
-      year,
-      use_cache: useCache
-    }
-  });
-};
 
-// 获取标题长度分析
-export const getTitleLengthAnalysis = (year, useCache = true) => {
-  return instance.get(`/title/length-analysis`, {
-    params: {
-      year,
-      use_cache: useCache
-    }
-  });
-};
 
-// 获取标题情感分析
-export const getTitleSentimentAnalysis = (year, useCache = true) => {
-  return instance.get(`/title/sentiment-analysis`, {
-    params: {
-      year,
-      use_cache: useCache
-    }
-  });
-};
 
-// 获取标题趋势分析
-export const getTitleTrendAnalysis = (year, useCache = true) => {
-  return instance.get(`/title/trend-analysis`, {
-    params: {
-      year,
-      use_cache: useCache
-    }
-  });
-};
 
-// 获取标题互动分析
-export const getTitleInteractionAnalysis = (year, useCache = true) => {
-  return instance.get(`/title/interaction-analysis`, {
-    params: {
-      year,
-      use_cache: useCache
-    }
-  });
-};
 
 // 观看时间分析相关接口已拆分为以下独立接口：
 // - getViewingMonthlyStats: 月度统计分析
@@ -302,9 +251,24 @@ export const getViewingDurationAnalysis = (year, useCache = true) => {
 
 // 原始的观看时间分析接口已删除，现在使用拆分后的独立接口
 
-// 获取观看行为数据分析
+// 获取观看行为数据分析（年度总览）
+// 注意路径是 /viewing/ 而不是 /viewing/viewing/：后者在后端不存在，
+// 之前一直 404，概览页的结论文案因此从未渲染出来。
 export const getViewingBehavior = async (year, useCache = false) => {
-  return instance.get(`/viewing/viewing/`, {
+  return instance.get(`/viewing/`, {
+    params: {
+      year,
+      use_cache: useCache
+    }
+  });
+};
+
+/**
+ * 一次取回分析页需要的全部模块。
+ * 后端把十个年度模块 + 三个跨年份模块合并成一个响应，前端只发一次请求。
+ */
+export const getViewingBundle = async (year, useCache = true) => {
+  return instance.get(`/viewing/overview`, {
     params: {
       year,
       use_cache: useCache
@@ -334,55 +298,10 @@ export const getWatchLaterAnalysis = async () => {
   return instance.get('/viewing/watchlater-analysis');
 };
 
-// 获取热门视频命中率分析
-export const getPopularHitRate = async (year, useCache = true) => {
-  return instance.get(`/popular/popular-hit-rate`, {
-    params: {
-      year,
-      use_cache: useCache
-    }
-  });
-};
 
-// 获取热门预测能力分析
-export const getPopularPredictionAbility = async (year, useCache = true) => {
-  return instance.get(`/popular/popular-prediction-ability`, {
-    params: {
-      year,
-      use_cache: useCache
-    }
-  });
-};
 
-// 获取UP主热门关联分析
-export const getAuthorPopularAssociation = async (year, useCache = true) => {
-  return instance.get(`/popular/author-popular-association`, {
-    params: {
-      year,
-      use_cache: useCache
-    }
-  });
-};
 
-// 获取热门视频分区分布分析
-export const getCategoryPopularDistribution = async (year, useCache = true) => {
-  return instance.get(`/popular/category-popular-distribution`, {
-    params: {
-      year,
-      use_cache: useCache
-    }
-  });
-};
 
-// 获取热门视频时长分布分析
-export const getDurationPopularDistribution = async (year, useCache = true) => {
-  return instance.get(`/popular/duration-popular-distribution`, {
-    params: {
-      year,
-      use_cache: useCache
-    }
-  });
-};
 
 // 实时更新历史记录
 export const updateBiliHistoryRealtime = (syncDeleted = false) => {
@@ -451,6 +370,20 @@ export const getDailyStats = async (date, year) => {
       date,
       year
     }
+  });
+};
+
+/**
+ * 批量获取多个日期的观看统计。
+ * 列表页一屏可能有上百个不同日期，逐日请求会把接口打成 N+1；
+ * 这里合并成一次请求，后端用一次区间聚合返回全部。
+ * @param {number|string} year
+ * @param {string[]} dates MMDD 形式
+ */
+export const getDailyStatsBatch = async (year, dates) => {
+  return instance.post(`/daily/batch-counts`, {
+    year: String(year),
+    dates
   });
 };
 
@@ -948,12 +881,14 @@ export const updateMcpConfig = (config) => {
 // API安全相关接口已移除
 
 // 检查视频是否已下载（按 BV 号，产物文件名里带 BV）
+// 列表页一次要查上万个 bvid，塞进查询串会超过 nginx 的请求头缓冲，改走 POST。
 export const checkVideoDownload = (bvids) => {
-  return instance.get(`/download/check_video_download`, {
-    params: {
-      bvids: Array.isArray(bvids) ? bvids.join(',') : bvids
-    }
-  });
+  const list = Array.isArray(bvids) ? bvids : String(bvids || '').split(',');
+  const cleaned = list.map((bvid) => String(bvid).trim()).filter(Boolean);
+  if (cleaned.length === 0) {
+    return Promise.resolve({ data: { status: 'success', data: {} } });
+  }
+  return instance.post(`/download/check_video_download`, { bvids: cleaned });
 };
 
 // 获取已下载视频列表

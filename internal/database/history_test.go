@@ -399,6 +399,41 @@ func TestRemarks(t *testing.T) {
 	}
 }
 
+func TestUpdateAndListRemarks(t *testing.T) {
+	h01ViewAt := atTime(yearHistory1, 1, 5, 10, 0)
+	affected, err := UpdateRemark("BVhist1001", h01ViewAt, "改后备注")
+	if err != nil || affected != 1 {
+		t.Fatalf("UpdateRemark: affected=%d err=%v", affected, err)
+	}
+	remark, _, err := GetRemarkByBvidAndViewAt("BVhist1001", h01ViewAt)
+	if err != nil || remark != "改后备注" {
+		t.Fatalf("更新后应读回: %q %v", remark, err)
+	}
+
+	rows, total, err := ListRemarks(1, 10)
+	if err != nil || total == 0 {
+		t.Fatalf("ListRemarks: total=%d err=%v", total, err)
+	}
+	found := false
+	for _, row := range rows {
+		if row.Bvid == "BVhist1001" && row.Remark == "改后备注" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("备注列表缺少刚更新的记录: %#v", rows)
+	}
+
+	affected, err = UpdateRemark("BVhist1001", h01ViewAt+1, "x")
+	if err != nil || affected != 0 {
+		t.Fatalf("view_at 不匹配应 0 行: affected=%d err=%v", affected, err)
+	}
+	affected, err = UpdateRemark("nope", atTime(1999, 1, 1, 0, 0), "x")
+	if err != nil || affected != 0 {
+		t.Fatalf("无表年份应 0 行且无错误: affected=%d err=%v", affected, err)
+	}
+}
+
 func TestGetVideoByCID(t *testing.T) {
 	m, err := GetVideoByCID(71041, false, false)
 	if err != nil {

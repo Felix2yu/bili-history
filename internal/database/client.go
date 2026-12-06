@@ -138,7 +138,12 @@ func RecentWatch(limit int) ([]models.ClientVideo, error) {
 // ArchiveHistoryParams describes one cursor page of the archive.
 type ArchiveHistoryParams struct {
 	// Cursor is the view_at to continue after; 0 starts at the newest row.
-	Cursor  int64
+	Cursor int64
+	// CursorBvid disambiguates rows sharing the same view_at second. With it set,
+	// the page continues strictly after (Cursor, CursorBvid) in newest-first order.
+	CursorBvid string
+	// Dedupe keeps only the newest row per bvid instead of every viewing session.
+	Dedupe  bool
 	Limit   int
 	Keyword string
 	// Business limits the list to one kind ("video", "live", …); empty means all.
@@ -187,8 +192,15 @@ func ArchiveHistory(params ArchiveHistoryParams) (*models.ClientHistoryPage, err
 		where := []string{"bvid != ''"}
 		args := []interface{}{}
 		if params.Cursor > 0 {
-			where = append(where, "view_at < ?")
-			args = append(args, params.Cursor)
+			if params.CursorBvid != "" {
+				// Continue strictly after (view_at, bvid) in newest-first order,
+				// so rows sharing the same second are neither skipped nor repeated.
+				where = append(where, "(view_at < ? OR (view_at = ? AND bvid < ?))")
+				args = append(args, params.Cursor, params.Cursor, params.CursorBvid)
+			} else {
+				where = append(where, "view_at < ?")
+				args = append(args, params.Cursor)
+			}
 		}
 		if keyword != "" {
 			where = append(where, "(title LIKE ? OR long_title LIKE ? OR author_name LIKE ?)")
@@ -229,19 +241,40 @@ func ArchiveHistory(params ArchiveHistoryParams) (*models.ClientHistoryPage, err
 		merged = append(merged, items...)
 	}
 
-	sort.SliceStable(merged, func(i, j int) bool { return merged[i].ViewAt > merged[j].ViewAt })
+	// Newest first; bvid is the tie-breaker so the composite cursor is stable
+	// even when several sessions share one second.
+	sort.SliceStable(merged, func(i, j int) bool {
+		if merged[i].ViewAt != merged[j].ViewAt {
+			return merged[i].ViewAt > merged[j].ViewAt
+		}
+		return merged[i].Bvid < merged[j].Bvid
+	})
 	page := &models.ClientHistoryPage{Records: []models.ClientVideo{}, SupportsFiltering: true}
 	if len(merged) == 0 {
 		return page, nil
 	}
-	// Many viewing sessions of the same video are legitimate history rows; the
-	// archive lists them as they happened, so only the page length is trimmed.
+	// Dedupe keeps the newest session per bvid. The list is already newest-first,
+	// so the first occurrence is the one to keep.
+	if params.Dedupe {
+		seen := make(map[string]bool, len(merged))
+		unique := make([]models.ClientVideo, 0, len(merged))
+		for _, item := range merged {
+			if seen[item.Bvid] {
+				continue
+			}
+			seen[item.Bvid] = true
+			unique = append(unique, item)
+		}
+		merged = unique
+	}
 	if len(merged) > params.Limit {
 		merged = merged[:params.Limit]
 	}
 	page.Records = merged
 	if len(merged) == params.Limit {
-		page.Next = merged[len(merged)-1].ViewAt
+		last := merged[len(merged)-1]
+		page.Next = last.ViewAt
+		page.NextBvid = last.Bvid
 	}
 	return page, nil
 }

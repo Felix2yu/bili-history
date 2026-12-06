@@ -20,13 +20,49 @@ import (
 // They stay behind an optional token that is separate from the web UI's own
 // session, so enabling it never locks the browser out.
 
-const maxWatchProgressIDs = 500
+const (
+	maxWatchProgressIDs   = 500
+	maxWatchSyncLimit     = 10000
+	maxReportBatchItems   = 100
+)
 
 func RegisterWatchProgressRoutes(r *gin.RouterGroup) {
 	group := r.Group("/watch-progress", requireClientToken())
 	group.POST("/ping", pingWatchProgress)
 	group.POST("/query", queryWatchProgress)
+	group.POST("/sync", syncWatchProgress)
 	group.POST("/report", reportWatchProgress)
+	group.POST("/report-batch", reportWatchProgressBatch)
+}
+
+// syncWatchProgress is the aggregate read: one call returns the newest state of
+// every watched bvid, or only those at/after `since` for an incremental refresh.
+// It replaces the old pattern of paging through the whole archive (hundreds of
+// requests) just to decorate covers on a UP主 page.
+func syncWatchProgress(c *gin.Context) {
+	var body struct {
+		Since int64 `json:"since"`
+		Limit int   `json:"limit"`
+	}
+	if c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&body); err != nil {
+			c.JSON(http.StatusBadRequest, models.ErrorResponse("参数错误: "+err.Error()))
+			return
+		}
+	}
+	if body.Since < 0 {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse("since 不能为负"))
+		return
+	}
+	if body.Limit > maxWatchSyncLimit {
+		body.Limit = maxWatchSyncLimit
+	}
+	page, err := database.WatchSyncPage(body.Since, body.Limit)
+	if err != nil {
+		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
+		return
+	}
+	c.JSON(http.StatusOK, models.SuccessResponse(page))
 }
 
 // requireClientToken guards every endpoint the 满屏 client may call. The token is
@@ -91,18 +127,7 @@ func queryWatchProgress(c *gin.Context) {
 }
 
 func reportWatchProgress(c *gin.Context) {
-	var body struct {
-		Bvid      string `json:"bvid"`
-		Aid       int64  `json:"aid"`
-		Cid       int64  `json:"cid"`
-		Title     string `json:"title"`
-		Author    string `json:"author"`
-		AuthorMid int64  `json:"author_mid"`
-		Cover     string `json:"cover"`
-		Duration  int    `json:"duration"`
-		Progress  int    `json:"progress"`
-		ViewAt    int64  `json:"view_at"`
-	}
+	var body watchReportBody
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, models.ErrorResponse("参数错误: "+err.Error()))
 		return
@@ -113,6 +138,34 @@ func reportWatchProgress(c *gin.Context) {
 		return
 	}
 
+	record, err := buildWatchReportRecord(body)
+	if err != nil {
+		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
+		return
+	}
+	if err := database.UpsertWatchProgress(&record); err != nil {
+		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
+		return
+	}
+	c.JSON(http.StatusOK, models.SuccessResponse(gin.H{
+		"bvid": body.Bvid, "progress": body.Progress, "view_at": record.ViewAt,
+	}))
+}
+
+type watchReportBody struct {
+	Bvid      string `json:"bvid"`
+	Aid       int64  `json:"aid"`
+	Cid       int64  `json:"cid"`
+	Title     string `json:"title"`
+	Author    string `json:"author"`
+	AuthorMid int64  `json:"author_mid"`
+	Cover     string `json:"cover"`
+	Duration  int    `json:"duration"`
+	Progress  int    `json:"progress"`
+	ViewAt    int64  `json:"view_at"`
+}
+
+func buildWatchReportRecord(body watchReportBody) (models.HistoryRecord, error) {
 	now := time.Now()
 	dt, _ := strconv.Atoi(now.Format("20060102"))
 	// The client sends the timestamp of the viewing session (taken from Bilibili's own
@@ -121,7 +174,7 @@ func reportWatchProgress(c *gin.Context) {
 	if body.ViewAt > 0 && body.ViewAt <= now.Add(24*time.Hour).Unix() {
 		viewAt = body.ViewAt
 	}
-	record := models.HistoryRecord{
+	return models.HistoryRecord{
 		Bvid:       body.Bvid,
 		Title:      body.Title,
 		LongTitle:  body.Title,
@@ -142,13 +195,39 @@ func reportWatchProgress(c *gin.Context) {
 		Current:    formatWatchPosition(body.Progress),
 		Total:      1,
 		Duration:   body.Duration,
+	}, nil
+}
+
+// reportWatchProgressBatch writes several heartbeats in one request. Each item
+// is validated and applied independently: one bad row must not discard the rest.
+func reportWatchProgressBatch(c *gin.Context) {
+	var body struct {
+		Items []watchReportBody `json:"items"`
 	}
-	if err := database.UpsertWatchProgress(&record); err != nil {
-		c.JSON(http.StatusOK, models.ErrorResponse(err.Error()))
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse("参数错误: "+err.Error()))
 		return
 	}
+	if len(body.Items) > maxReportBatchItems {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse(fmt.Sprintf("一次最多上报 %d 条", maxReportBatchItems)))
+		return
+	}
+	applied := 0
+	failed := 0
+	for _, item := range body.Items {
+		if strings.TrimSpace(item.Bvid) == "" || item.Progress < 0 {
+			failed++
+			continue
+		}
+		record, err := buildWatchReportRecord(item)
+		if err != nil || database.UpsertWatchProgress(&record) != nil {
+			failed++
+			continue
+		}
+		applied++
+	}
 	c.JSON(http.StatusOK, models.SuccessResponse(gin.H{
-		"bvid": body.Bvid, "progress": body.Progress, "view_at": record.ViewAt,
+		"applied": applied, "failed": failed,
 	}))
 }
 

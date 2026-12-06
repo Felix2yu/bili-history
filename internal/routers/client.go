@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"bilibili-history-go/internal/database"
 	"bilibili-history-go/internal/models"
@@ -27,11 +28,14 @@ func RegisterClientRoutes(r *gin.RouterGroup) {
 	group.POST("/recent", clientRecent)
 	group.POST("/history", clientHistory)
 	group.POST("/video-status", clientVideoStatus)
-	group.GET("/categories", clientCategories)
-	group.GET("/summary", clientSummary)
-	group.GET("/watchlater", clientWatchLater)
-	group.GET("/favorites", clientFavorites)
-	group.GET("/favorites/contents", clientFavoriteContents)
+	// These GET reads are cacheable: the archive changes at most hourly and a
+	// 304 avoids resending unchanged payloads on repeated visits.
+	get := group.Group("", clientETag(30*time.Second))
+	get.GET("/categories", clientCategories)
+	get.GET("/summary", clientSummary)
+	get.GET("/watchlater", clientWatchLater)
+	get.GET("/favorites", clientFavorites)
+	get.GET("/favorites/contents", clientFavoriteContents)
 }
 
 // clientRecent is the 继续观看 queue: started, not finished, newest first.
@@ -60,6 +64,8 @@ func clientRecent(c *gin.Context) {
 func clientHistory(c *gin.Context) {
 	var body struct {
 		Cursor       int64  `json:"cursor"`
+		CursorBvid   string `json:"cursor_bvid"`
+		Dedupe       bool   `json:"dedupe"`
 		Limit        int    `json:"limit"`
 		Keyword      string `json:"keyword"`
 		Business     string `json:"business"`
@@ -92,7 +98,8 @@ func clientHistory(c *gin.Context) {
 		return
 	}
 	page, err := database.ArchiveHistory(database.ArchiveHistoryParams{
-		Cursor: body.Cursor, Limit: body.Limit, Keyword: body.Keyword,
+		Cursor: body.Cursor, CursorBvid: strings.TrimSpace(body.CursorBvid),
+		Dedupe: body.Dedupe, Limit: body.Limit, Keyword: body.Keyword,
 		Business: strings.TrimSpace(body.Business), Year: body.Year,
 		MainCategory: strings.TrimSpace(body.MainCategory), SubCategory: strings.TrimSpace(body.SubCategory),
 		MinDuration: body.MinDuration, MaxDuration: body.MaxDuration,

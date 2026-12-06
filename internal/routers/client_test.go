@@ -131,6 +131,59 @@ func TestClientHistoryCursorPages(t *testing.T) {
 	}
 }
 
+func TestClientHistoryDedupeAndCompositeCursor(t *testing.T) {
+	newHistoryFixture(t)
+	e := newAPI(t, RegisterClientRoutes)
+	base := time.Date(2009, time.March, 8, 10, 0, 0, 0, time.Local).Unix()
+
+	// Two sessions of one bvid at different times, plus three distinct bvids
+	// sharing one second: a view_at-only cursor would skip rows at that boundary.
+	insertClientRow(t, clientBvid("D1"), base-100, 10, 600, "video")
+	insertClientRow(t, clientBvid("D1"), base, 20, 600, "video")
+	insertClientRow(t, clientBvid("D2"), base, 30, 600, "video")
+	insertClientRow(t, clientBvid("D3"), base, 40, 600, "video")
+	insertClientRow(t, clientBvid("D4"), base, 50, 600, "video")
+	kw := `"keyword":"BVclientD"`
+
+	// Without dedupe every session is listed (5 rows: D1 twice + D2..D4).
+	resp := expectStatus(t, e, "POST", "/api/client/history",
+		`{"limit":10,"year":2009,`+kw+`}`, 200, "success")
+	if n := len(dataArray(t, resp.dataMap(t)["records"])); n != 5 {
+		t.Fatalf("all sessions = %d, want 5", n)
+	}
+
+	// With dedupe the newest session of D1 wins and only 4 rows remain.
+	resp = expectStatus(t, e, "POST", "/api/client/history",
+		`{"limit":10,"year":2009,"dedupe":true,`+kw+`}`, 200, "success")
+	records := dataArray(t, resp.dataMap(t)["records"])
+	if len(records) != 4 {
+		t.Fatalf("deduped = %d, want 4", len(records))
+	}
+
+	// Walk two pages using the composite cursor; all three bvids appear once.
+	first := expectStatus(t, e, "POST", "/api/client/history",
+		`{"limit":2,"year":2009,"dedupe":true,`+kw+`}`, 200, "success")
+	firstData := first.dataMap(t)
+	seen := map[string]bool{}
+	for _, raw := range dataArray(t, firstData["records"]) {
+		seen[raw.(map[string]interface{})["bvid"].(string)] = true
+	}
+	next := int64(firstData["next"].(float64))
+	nextBvid := firstData["next_bvid"].(string)
+	if next == 0 || nextBvid == "" {
+		t.Fatalf("composite next = (%d,%q), want both set", next, nextBvid)
+	}
+	body := fmt.Sprintf(`{"limit":2,"year":2009,"dedupe":true,"cursor":%d,"cursor_bvid":%q,%s}`,
+		next, nextBvid, kw)
+	second := expectStatus(t, e, "POST", "/api/client/history", body, 200, "success")
+	for _, raw := range dataArray(t, second.dataMap(t)["records"]) {
+		seen[raw.(map[string]interface{})["bvid"].(string)] = true
+	}
+	if len(seen) != 4 {
+		t.Fatalf("paged bvids = %v, want all 4 with no loss or repeat", seen)
+	}
+}
+
 func TestClientHistoryKeywordAndValidation(t *testing.T) {
 	newHistoryFixture(t)
 	e := newAPI(t, RegisterClientRoutes)

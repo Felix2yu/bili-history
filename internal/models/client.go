@@ -28,6 +28,7 @@ type ClientVideo struct {
 type ClientHistoryPage struct {
 	Records           []ClientVideo `json:"records"`
 	Next              int64         `json:"next"`
+	NextBvid          string        `json:"next_bvid,omitempty"`
 	SupportsFiltering bool          `json:"supports_filtering"`
 }
 

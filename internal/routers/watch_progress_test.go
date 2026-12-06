@@ -3,6 +3,7 @@ package routers
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,106 @@ func TestWatchProgressReportWithBehindClock(t *testing.T) {
 	if entry["view_at"].(float64) != float64(future) {
 		t.Fatalf("view_at = %v, want the original newer timestamp %d", entry, future)
 	}
+}
+
+func TestWatchProgressSyncAggregatesAndIncrementals(t *testing.T) {
+	partial := uniqueBvid("BVWS", 1)
+	finished := uniqueBvid("BVWS", 2)
+	live := uniqueBvid("BVWS", 3)
+	insertHistory(t, yearPrimary, map[string]interface{}{
+		"bvid": partial, "title": "半程", "view_at": viewAt(t, 2016, 3, 10, 12, 0),
+		"progress": 120, "duration": 300, "cid": 920001,
+	})
+	// A newer session of the same bvid must win over the older row.
+	insertHistory(t, yearSecondary, map[string]interface{}{
+		"bvid": partial, "title": "半程重看", "view_at": viewAt(t, 2020, 5, 2, 9, 0),
+		"progress": -1, "duration": 300, "cid": 920001,
+	})
+	insertHistory(t, yearSecondary, map[string]interface{}{
+		"bvid": finished, "title": "看完", "view_at": viewAt(t, 2020, 5, 3, 9, 0),
+		"progress": -1, "duration": 240, "cid": 920002,
+	})
+	insertHistory(t, yearPrimary, map[string]interface{}{
+		"bvid": live, "title": "直播不算", "business": "live",
+		"view_at": viewAt(t, 2020, 5, 4, 9, 0), "progress": 60, "cid": 920003,
+	})
+
+	e := newAPI(t, RegisterWatchProgressRoutes)
+	resp := expectStatus(t, e, "POST", "/api/watch-progress/sync", `{}`, http.StatusOK, "success")
+	data := resp.dataMap(t)
+	records, ok := data["records"].([]interface{})
+	if !ok || len(records) < 2 {
+		t.Fatalf("sync records = %v, want at least the 2 watched bvids", data["records"])
+	}
+	got := map[string]map[string]interface{}{}
+	for _, raw := range records {
+		entry := raw.(map[string]interface{})
+		bvid := entry["bvid"].(string)
+		// Other tests share the fixture database; only assert on this test's ids.
+		if !strings.HasPrefix(bvid, "BVWS") {
+			continue
+		}
+		got[bvid] = entry
+	}
+	if len(got) != 2 {
+		t.Fatalf("sync BVWS records = %v, want 2 distinct watched bvids", got)
+	}
+	if _, exists := got[live]; exists {
+		t.Fatal("live rows must not appear in the watch sync")
+	}
+	if got[partial] == nil || got[partial]["finished"] != true || got[partial]["progress"].(float64) != 300 {
+		t.Fatalf("partial = %v, want the newer finished session", got[partial])
+	}
+	if got[finished] == nil || got[finished]["finished"] != true {
+		t.Fatalf("finished = %v, want finished", got[finished])
+	}
+
+	// Incremental: only rows at or after the cutoff, and server_at reports the
+	// newest view_at for use as the next baseline.
+	cutoff := viewAt(t, 2020, 5, 3, 0, 0)
+	resp = expectStatus(t, e, "POST", "/api/watch-progress/sync",
+		`{"since":`+itoa(cutoff)+`}`, http.StatusOK, "success")
+	data = resp.dataMap(t)
+	records = data["records"].([]interface{})
+	incremental := []string{}
+	for _, raw := range records {
+		bvid := raw.(map[string]interface{})["bvid"].(string)
+		if strings.HasPrefix(bvid, "BVWS") {
+			incremental = append(incremental, bvid)
+		}
+	}
+	if len(incremental) != 1 || incremental[0] != finished {
+		t.Fatalf("incremental BVWS records = %v, want only finished", incremental)
+	}
+	if data["server_at"].(float64) < float64(cutoff) {
+		t.Fatalf("server_at = %v, want >= cutoff", data["server_at"])
+	}
+}
+
+func TestWatchProgressReportBatch(t *testing.T) {
+	first := uniqueBvid("BVWB", 1)
+	second := uniqueBvid("BVWB", 2)
+	e := newAPI(t, RegisterWatchProgressRoutes)
+	body := `{"items":[
+		{"bvid":"` + first + `","aid":1,"cid":1,"title":"A","duration":100,"progress":60},
+		{"bvid":"","aid":2,"cid":2,"title":"bad","duration":100,"progress":60},
+		{"bvid":"` + second + `","aid":3,"cid":3,"title":"B","duration":200,"progress":150}
+	]}`
+	resp := expectStatus(t, e, "POST", "/api/watch-progress/report-batch", body, http.StatusOK, "success")
+	data := resp.dataMap(t)
+	if data["applied"].(float64) != 2 || data["failed"].(float64) != 1 {
+		t.Fatalf("batch = %v, want applied 2 failed 1", data)
+	}
+	resp = expectStatus(t, e, "POST", "/api/watch-progress/query",
+		`{"bvids":["`+first+`","`+second+`"]}`, http.StatusOK, "success")
+	got := resp.dataMap(t)
+	if got[first] == nil || got[second] == nil {
+		t.Fatalf("reported rows missing: %v", got)
+	}
+}
+
+func itoa(v int64) string {
+	return strconv.FormatInt(v, 10)
 }
 
 func TestWatchProgressToken(t *testing.T) {

@@ -104,10 +104,20 @@ func init() {
 		Tags:        tagHistory,
 		OperationID: "query_watch_progress",
 	})
+	RegisterEndpointMeta("POST", "/watch-progress/sync", EndpointMeta{
+		Summary:     "聚合查询全部已观看状态，支持 since 增量（外部客户端）",
+		Tags:        tagHistory,
+		OperationID: "sync_watch_progress",
+	})
 	RegisterEndpointMeta("POST", "/watch-progress/report", EndpointMeta{
 		Summary:     "上报视频观看进度（外部客户端）",
 		Tags:        tagHistory,
 		OperationID: "report_watch_progress",
+	})
+	RegisterEndpointMeta("POST", "/watch-progress/report-batch", EndpointMeta{
+		Summary:     "批量上报视频观看进度（外部客户端）",
+		Tags:        tagHistory,
+		OperationID: "report_watch_progress_batch",
 	})
 	RegisterEndpointMeta("POST", "/watch-progress/ping", EndpointMeta{
 		Summary:     "检查外部客户端访问令牌是否有效",

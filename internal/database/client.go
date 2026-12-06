@@ -280,8 +280,13 @@ func ArchiveHistory(params ArchiveHistoryParams) (*models.ClientHistoryPage, err
 		merged = merged[:params.Limit]
 	}
 	page.Records = merged
-	if len(raw) >= params.Limit {
-		last := raw[len(raw)-1]
+	// The cursor always comes from the last row actually shown on this page.
+	// raw spans every year table, so its tail can be years older than this
+	// page; using it would skip everything in between. But raw must still be
+	// full, otherwise a dedupe-shortened page would stop paging early even
+	// though older rows remain in the pre-dedupe window.
+	if len(merged) > 0 && len(raw) >= params.Limit {
+		last := merged[len(merged)-1]
 		page.Next = last.ViewAt
 		page.NextBvid = last.Bvid
 	}

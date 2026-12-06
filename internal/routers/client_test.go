@@ -208,7 +208,7 @@ func TestClientHistoryDedupeAndCompositeCursor(t *testing.T) {
 }
 
 // A deduped page can be short even when older rows remain: three sessions of
-// one bvid collapse to one record, so the cursor must come from the raw page.
+// one bvid collapse to one record, so the cursor must still advance.
 func TestClientHistoryDedupeFullPageStillPages(t *testing.T) {
 	newHistoryFixture(t)
 	e := newAPI(t, RegisterClientRoutes)
@@ -244,6 +244,49 @@ func TestClientHistoryDedupeFullPageStillPages(t *testing.T) {
 	}
 	if len(seen) != 2 || !seen[old] || !seen[older] {
 		t.Fatalf("paged deduped bvids = %v, want both %s and %s", seen, old, older)
+	}
+}
+
+// The pre-dedupe window spans every year table, so its tail can be far older
+// than the last row actually shown. Advancing from that tail skips everything
+// in between; the cursor must come from the current page's last row.
+func TestClientHistoryDedupeCursorFromPageNotRawTail(t *testing.T) {
+	newHistoryFixture(t)
+	e := newAPI(t, RegisterClientRoutes)
+	base := time.Date(2009, time.June, 12, 10, 0, 0, 0, time.Local).Unix()
+	kw := `"keyword":"BVclientP"`
+	oldest := clientBvid("P3")
+	// Two year tables: the 2009 table supplies the whole first page (P1/P2),
+	// while the 2008 table's tail is far older. The pre-dedupe raw window thus
+	// ends at P3, but the page must continue from P2 -- not jump to P3.
+	insertClientRow(t, clientBvid("P1"), base, 10, 600, "video")
+	insertClientRow(t, clientBvid("P2"), base-10, 10, 600, "video")
+	insertHistory(t, 2008, map[string]interface{}{
+		"bvid": oldest, "title": "客户端样本 " + oldest, "author_name": "样本UP",
+		"author_mid": int64(900001), "view_at": base - 20, "progress": 10,
+		"duration": 600, "business": "video",
+	})
+
+	first := expectStatus(t, e, "POST", "/api/client/history",
+		`{"limit":2,"dedupe":true,`+kw+`}`, 200, "success")
+	firstData := first.dataMap(t)
+	firstRecords := dataArray(t, firstData["records"])
+	if len(firstRecords) != 2 {
+		t.Fatalf("first page = %d records, want 2: %s", len(firstRecords), first.Data)
+	}
+	next := int64(firstData["next"].(float64))
+	if next != base-10 {
+		t.Fatalf("next = %d, want page tail %d (raw window tail is %d)", next, base-10, base-20)
+	}
+
+	body := fmt.Sprintf(`{"limit":2,"dedupe":true,"cursor":%d,%s}`, next, kw)
+	second := expectStatus(t, e, "POST", "/api/client/history", body, 200, "success")
+	seen := map[string]bool{}
+	for _, raw := range append(dataArray(t, firstData["records"]), dataArray(t, second.dataMap(t)["records"])...) {
+		seen[raw.(map[string]interface{})["bvid"].(string)] = true
+	}
+	if len(seen) != 3 || !seen[oldest] {
+		t.Fatalf("paged deduped bvids = %v, want P1/P2/P3 (no rows skipped)", seen)
 	}
 }
 

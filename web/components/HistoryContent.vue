@@ -1021,12 +1021,7 @@ const fetchHistoryByDateRange = async () => {
       emit('update:total', response.data.data.total);
       emit('update:record-count', records.value.length);
 
-      // 批量获取备注
       if (records.value.length > 0) {
-        const batchRecords = records.value.map((record) => ({
-          bvid: record.bvid,
-          view_at: record.view_at
-        }));
         // 备注直接由列表响应提供（records 已含 remark / remark_time），
         // 过去再发一次 batch-remarks：实测上行 490KB 换回 1.5KB，纯冗余。
         remarkData.value = collectRemarks(records.value);

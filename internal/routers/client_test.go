@@ -247,9 +247,9 @@ func TestClientHistoryDedupeFullPageStillPages(t *testing.T) {
 	}
 }
 
-// The pre-dedupe window spans every year table, so its tail can be far older
-// than the last row actually shown. Advancing from that tail skips everything
-// in between; the cursor must come from the current page's last row.
+// The cursor advances by raw rows consumed, so it must point at the limit-th
+// row of the pre-dedupe window. Using the displayed tail would skip rows when
+// an older year fills a page shortened by dedupe.
 func TestClientHistoryDedupeCursorFromPageNotRawTail(t *testing.T) {
 	newHistoryFixture(t)
 	e := newAPI(t, RegisterClientRoutes)
@@ -288,6 +288,120 @@ func TestClientHistoryDedupeCursorFromPageNotRawTail(t *testing.T) {
 	if len(seen) != 3 || !seen[oldest] {
 		t.Fatalf("paged deduped bvids = %v, want P1/P2/P3 (no rows skipped)", seen)
 	}
+}
+
+// Reproduces the production skip: the newer year has duplicate sessions of
+// one bvid, so dedupe shrinks its window and an older year's row fills the
+// page. The cursor must stay in the newer year, otherwise paging from the
+// displayed tail jumps backward and skips every remaining newer-year row.
+func TestClientHistoryDedupeDoesNotSkipNewerYear(t *testing.T) {
+	newHistoryFixture(t)
+	e := newAPI(t, RegisterClientRoutes)
+	base := time.Date(2009, time.June, 12, 10, 0, 0, 0, time.Local).Unix()
+	kw := `"keyword":"BVclientS"`
+	// Newer year (2009): two sessions of S1 plus S2/S3 -- four raw rows, but
+	// dedupe collapses S1 so only three unique rows survive.
+	insertClientRow(t, clientBvid("S1"), base, 10, 600, "video")
+	insertClientRow(t, clientBvid("S1"), base-1, 10, 600, "video")
+	insertClientRow(t, clientBvid("S2"), base-2, 10, 600, "video")
+	insertClientRow(t, clientBvid("S3"), base-3, 10, 600, "video")
+	// Older year (2008): one row that would fill the dedupe-shortened page.
+	insertHistory(t, 2008, map[string]interface{}{
+		"bvid": clientBvid("S4"), "title": "客户端样本 S4", "author_name": "样本UP",
+		"author_mid": int64(900001), "view_at": base - 100, "progress": 10,
+		"duration": 600, "business": "video",
+	})
+
+	// limit=3: raw window is [S1(base), S1(base-1), S2(base-2)], the oldest
+	// year's S4 is not in it, so the page is S1/S2 and the cursor must be S2.
+	first := expectStatus(t, e, "POST", "/api/client/history",
+		`{"limit":3,"dedupe":true,`+kw+`}`, 200, "success")
+	firstData := first.dataMap(t)
+	next := int64(firstData["next"].(float64))
+	if next != base-2 {
+		t.Fatalf("next = %d, want raw[limit-1] view_at %d", next, base-2)
+	}
+	if nb := firstData["next_bvid"].(string); nb != clientBvid("S2") {
+		t.Fatalf("next_bvid = %s, want %s", nb, clientBvid("S2"))
+	}
+
+	// limit=2: the raw window is S1(base), S1(base-1); dedupe collapses S1
+	// and an older-year row (S2 is actually same year, so use the page tail).
+	// The important assertion is the cursor never lands on the older year.
+	second := expectStatus(t, e, "POST", "/api/client/history",
+		`{"limit":2,"dedupe":true,`+kw+`}`, 200, "success")
+	secondData := second.dataMap(t)
+	next2 := int64(secondData["next"].(float64))
+	if next2 < base-3 {
+		t.Fatalf("next = %d fell into the older year (base-100=%d)", next2, base-100)
+	}
+}
+
+// Cross-year paging must visit every unique bvid even when the newer year has
+// repeated sessions that dedupe collapses. A cursor taken from the displayed
+// tail would jump into the older year and skip the rest of the newer one.
+func TestClientHistoryCrossYearFullCoverage(t *testing.T) {
+	newHistoryFixture(t)
+	e := newAPI(t, RegisterClientRoutes)
+	base := time.Date(2009, time.June, 12, 10, 0, 0, 0, time.Local).Unix()
+	kw := `"keyword":"BVclientX"`
+
+	want := map[string]bool{}
+	// Newer year: 8 unique bvids, each with 2 sessions (raw 16 rows, dedupe 8).
+	for i := 0; i < 8; i++ {
+		bvid := clientBvid(fmt.Sprintf("X%02d", i))
+		want[bvid] = true
+		insertClientRow(t, bvid, base-int64(i)*2, 10, 600, "video")
+		insertClientRow(t, bvid, base-int64(i)*2-1, 10, 600, "video")
+	}
+	// Older year: 5 more unique bvids.
+	for i := 0; i < 5; i++ {
+		bvid := clientBvid(fmt.Sprintf("X%02d", i+8))
+		want[bvid] = true
+		insertHistory(t, 2008, map[string]interface{}{
+			"bvid": bvid, "title": "客户端样本 " + bvid, "author_name": "样本UP",
+			"author_mid": int64(900001), "view_at": base - 100 - int64(i),
+			"progress": 10, "duration": 600, "business": "video",
+		})
+	}
+
+	var cursor int64
+	var cursorBvid string
+	seen := map[string]bool{}
+	for page := 0; page < 100; page++ {
+		body := fmt.Sprintf(`{"limit":4,"dedupe":true,"cursor":%d,%s}`, cursor, kw)
+		if cursorBvid != "" {
+			body = fmt.Sprintf(`{"limit":4,"dedupe":true,"cursor":%d,"cursor_bvid":%q,%s}`, cursor, cursorBvid, kw)
+		}
+		resp := expectStatus(t, e, "POST", "/api/client/history", body, 200, "success")
+		data := resp.dataMap(t)
+		records := dataArray(t, data["records"])
+		for _, raw := range records {
+			seen[raw.(map[string]interface{})["bvid"].(string)] = true
+		}
+		if len(records) == 0 {
+			break
+		}
+		next := int64(data["next"].(float64))
+		if next == 0 {
+			break
+		}
+		cursor = next
+		cursorBvid = data["next_bvid"].(string)
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("cross-year coverage = %d unique bvids, want %d; missing=%v", len(seen), len(want), missingBvids(want, seen))
+	}
+}
+
+func missingBvids(want, seen map[string]bool) []string {
+	var missing []string
+	for b := range want {
+		if !seen[b] {
+			missing = append(missing, b)
+		}
+	}
+	return missing
 }
 
 func TestClientGETCacheSendsETagAnd304(t *testing.T) {

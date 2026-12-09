@@ -1542,6 +1542,98 @@ export const removeFromWatchLater = (bvid) => {
 export const batchRemoveFromWatchLater = (bvids) => {
   return instance.post('/watchlater/batch-delete', { bvids });
 };
+
+// =============================
+// 稍后再看待看台账（冷库）
+// =============================
+
+/**
+ * 冷库/台账列表
+ * GET /watchlater/backlog
+ */
+export const getWatchLaterBacklog = (params = {}) => {
+  return instance.get('/watchlater/backlog', { params });
+};
+
+/**
+ * 容量统计（热区条数、冷库条数、水位）
+ * GET /watchlater/backlog/stats
+ */
+export const getWatchLaterBacklogStats = () => {
+  return instance.get('/watchlater/backlog/stats');
+};
+
+/**
+ * 补回官方稍后再看；满额时后端会先腾位，耗时可能较长
+ * POST /watchlater/backlog/restore
+ */
+export const restoreWatchLaterBacklog = (bvids) => {
+  return instance.post('/watchlater/backlog/restore', { bvids }, { timeout: 120000 });
+};
+
+/**
+ * 手动移出官方列表（保留在冷库）
+ * POST /watchlater/backlog/evict
+ */
+export const evictWatchLaterBacklog = (bvids, reason = 'manual_evict') => {
+  return instance.post('/watchlater/backlog/evict', { bvids, reason }, { timeout: 120000 });
+};
+
+/**
+ * 标记已看完并释放热区名额
+ * POST /watchlater/backlog/consume
+ */
+export const consumeWatchLaterBacklog = (bvids) => {
+  return instance.post('/watchlater/backlog/consume', { bvids }, { timeout: 120000 });
+};
+
+/**
+ * 置顶/调整优先级
+ * POST /watchlater/backlog/pin
+ */
+export const pinWatchLaterBacklog = (bvid, pinned, priority = 0) => {
+  return instance.post('/watchlater/backlog/pin', { bvid, pinned, priority });
+};
+
+/**
+ * 标签与备注
+ * POST /watchlater/backlog/meta
+ */
+export const metaWatchLaterBacklog = (bvid, tags, note) => {
+  return instance.post('/watchlater/backlog/meta', { bvid, tags, note });
+};
+
+/**
+ * 粘贴 BV 号/链接导入
+ * POST /watchlater/backlog/import
+ */
+export const importWatchLaterBacklog = (text) => {
+  return instance.post('/watchlater/backlog/import', { text }, { timeout: 120000 });
+};
+
+/**
+ * 库存维护：先拉取远端快照，再按水位腾位；耗时可能较长
+ * POST /watchlater/backlog/sync/wait
+ */
+export const syncWatchLaterBacklog = () => {
+  return instance.post('/watchlater/backlog/sync/wait', {}, { timeout: 180000 });
+};
+
+/**
+ * 仅按本地台账腾位（不拉取远端）
+ * POST /watchlater/backlog/maintain
+ */
+export const maintainWatchLaterBacklog = (dryRun = false) => {
+  return instance.post('/watchlater/backlog/maintain', { dry_run: dryRun }, { timeout: 180000 });
+};
+
+/**
+ * 单条操作记录
+ * GET /watchlater/backlog/events
+ */
+export const getWatchLaterBacklogEvents = (bvid) => {
+  return instance.get('/watchlater/backlog/events', { params: { bvid } });
+};
 // =============================
 // 我的点赞接口（/like）
 // =============================

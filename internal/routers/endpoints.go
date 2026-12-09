@@ -420,6 +420,66 @@ func init() {
 		Tags:        tagFavorite,
 		OperationID: "batch_delete_watchlater_videos",
 	})
+	RegisterEndpointMeta("GET", "/watchlater/backlog", EndpointMeta{
+		Summary:     "待看台账列表（冷库检索）",
+		Tags:        tagFavorite,
+		OperationID: "get_watchlater_backlog",
+	})
+	RegisterEndpointMeta("GET", "/watchlater/backlog/stats", EndpointMeta{
+		Summary:     "待看台账容量统计",
+		Tags:        tagFavorite,
+		OperationID: "get_watchlater_backlog_stats",
+	})
+	RegisterEndpointMeta("POST", "/watchlater/backlog/maintain/wait", EndpointMeta{
+		Summary:     "稍后再看库存维护（按台账腾位，同步等待结果）",
+		Tags:        tagFavorite,
+		OperationID: "maintain_watchlater_sync",
+	})
+	RegisterEndpointMeta("POST", "/watchlater/backlog/sync/wait", EndpointMeta{
+		Summary:     "拉取远端快照并维护库存（同步等待结果）",
+		Tags:        tagFavorite,
+		OperationID: "sync_watchlater_backlog",
+	})
+	RegisterEndpointMeta("POST", "/watchlater/backlog/restore", EndpointMeta{
+		Summary:     "把冷库视频补回官方稍后再看",
+		Tags:        tagFavorite,
+		OperationID: "restore_watchlater_backlog",
+	})
+	RegisterEndpointMeta("GET", "/watchlater/backlog/events", EndpointMeta{
+		Summary:     "查看单个视频的台账操作记录",
+		Tags:        tagFavorite,
+		OperationID: "get_watchlater_backlog_events",
+	})
+	RegisterEndpointMeta("POST", "/watchlater/backlog/evict", EndpointMeta{
+		Summary:     "把视频移出官方稍后再看并保留在冷库",
+		Tags:        tagFavorite,
+		OperationID: "evict_watchlater_backlog",
+	})
+	RegisterEndpointMeta("POST", "/watchlater/backlog/consume", EndpointMeta{
+		Summary:     "标记已看完并释放热区名额",
+		Tags:        tagFavorite,
+		OperationID: "consume_watchlater_backlog",
+	})
+	RegisterEndpointMeta("POST", "/watchlater/backlog/pin", EndpointMeta{
+		Summary:     "置顶或调整优先级",
+		Tags:        tagFavorite,
+		OperationID: "pin_watchlater_backlog",
+	})
+	RegisterEndpointMeta("POST", "/watchlater/backlog/meta", EndpointMeta{
+		Summary:     "保存标签与备注",
+		Tags:        tagFavorite,
+		OperationID: "meta_watchlater_backlog",
+	})
+	RegisterEndpointMeta("POST", "/watchlater/backlog/import", EndpointMeta{
+		Summary:     "粘贴 BV 号或链接导入冷库",
+		Tags:        tagFavorite,
+		OperationID: "import_watchlater_backlog",
+	})
+	RegisterEndpointMeta("POST", "/watchlater/backlog/maintain", EndpointMeta{
+		Summary:     "同步快照并按水位腾位（可预览）",
+		Tags:        tagFavorite,
+		OperationID: "maintain_watchlater_backlog",
+	})
 
 	// ========== 动态 ==========
 	RegisterEndpointMeta("GET", "/dynamic/db/hosts", EndpointMeta{

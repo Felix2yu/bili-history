@@ -185,6 +185,9 @@ func GetWatchLaterDB() *sql.DB {
 			if _, err := db.Exec(watchLaterSchema); err != nil {
 				utils.LogError("Failed to ensure watchlater schema: %v", err)
 			}
+			if err := EnsureWatchLaterLedgerSchema(db); err != nil {
+				utils.LogError("Failed to ensure watchlater ledger schema: %v", err)
+			}
 		}
 		watchlaterDB = &ExtraDB{
 			db: db,

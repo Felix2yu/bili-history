@@ -49,6 +49,18 @@ func RegisterFavoriteRoutes(r *gin.RouterGroup) {
 		watchlater.GET("/list", getWatchLaterList)
 		watchlater.GET("/local", getWatchLaterLocal)
 		watchlater.POST("/sync", syncWatchLater)
+		watchlater.GET("/backlog", getWatchLaterBacklog)
+		watchlater.GET("/backlog/stats", getWatchLaterBacklogStats)
+		watchlater.GET("/backlog/events", getWatchLaterBacklogEvents)
+		watchlater.POST("/backlog/restore", postWatchLaterBacklogRestore)
+		watchlater.POST("/backlog/evict", postWatchLaterBacklogEvict)
+		watchlater.POST("/backlog/consume", postWatchLaterBacklogConsume)
+		watchlater.POST("/backlog/pin", postWatchLaterBacklogPin)
+		watchlater.POST("/backlog/meta", postWatchLaterBacklogMeta)
+		watchlater.POST("/backlog/import", postWatchLaterBacklogImport)
+		watchlater.POST("/backlog/maintain", postWatchLaterBacklogMaintain)
+		watchlater.POST("/backlog/maintain/wait", postWatchLaterBacklogMaintainWait)
+		watchlater.POST("/backlog/sync/wait", postWatchLaterBacklogSync)
 		watchlater.DELETE("/:bvid", deleteWatchLaterVideo)
 		watchlater.POST("/batch-delete", batchDeleteWatchLaterVideos)
 	}
@@ -1075,32 +1087,13 @@ func getWatchLaterList(c *gin.Context) {
 		return
 	}
 
-	// Convert to local schema and persist so the local cache stays fresh.
-	localVideos := make([]database.WatchLaterVideo, 0, len(data.List))
-	for _, item := range data.List {
-		localVideos = append(localVideos, database.WatchLaterVideo{
-			Bvid:      item.Bvid,
-			Aid:       item.Aid,
-			Title:     item.Title,
-			Pic:       item.Pic,
-			Desc:      item.Desc,
-			Duration:  item.Duration,
-			Tid:       item.Tid,
-			Tname:     item.Tname,
-			OwnerName: item.Owner.Name,
-			OwnerMid:  int64(item.Owner.Mid),
-			OwnerFace: item.Owner.Face,
-			AddAt:     item.AddAt,
-			Pubdate:   item.Pubdate,
-			View:      item.Stat.View,
-			Danmaku:   item.Stat.Danmaku,
-			Link:      "https://www.bilibili.com/video/" + item.Bvid,
-		})
+	// Ingest the snapshot into the ledger (additions, metadata refresh, and
+	// absence classification). The mirror table is refreshed by the same call.
+	complete := data.Count == len(data.List)
+	if _, ingestErr := services.IngestSnapshot(data.List, data.Count, complete, time.Now().Unix()); ingestErr != nil {
+		utils.LogError("同步稍后再看台账失败: %v", ingestErr)
 	}
-	if saveErr := database.SaveWatchLaterVideos(localVideos); saveErr != nil {
-		// Non-fatal: we still return the remote list to the user.
-		_ = saveErr
-	}
+	localVideos := services.BuildMirrorVideos(data.List)
 
 	c.JSON(http.StatusOK, models.SuccessResponse(map[string]interface{}{
 		"list":  localVideos,
@@ -1155,9 +1148,11 @@ func doSyncWatchLater(cfg *config.Config, taskID string) {
 	}()
 
 	client := biliapi.NewClientWithConfig(cfg.SESSDATA, cfg.BiliJct, cfg.DedeUserID)
-	data, err := client.GetWatchLaterList()
+	wcfg := cfg.WatchLater
+	wcfg.Normalize()
+	res, err := services.SyncFromRemote(client, wcfg)
 	if err != nil {
-		if apiErr, ok := err.(*biliapi.APIError); ok && apiErr.Code == -6 {
+		if biliapi.APIErrorCode(err) == -6 {
 			errMsg = "Cookie 已过期，请重新登录"
 			return
 		}
@@ -1165,35 +1160,8 @@ func doSyncWatchLater(cfg *config.Config, taskID string) {
 		return
 	}
 
-	localVideos := make([]database.WatchLaterVideo, 0, len(data.List))
-	for _, item := range data.List {
-		localVideos = append(localVideos, database.WatchLaterVideo{
-			Bvid:      item.Bvid,
-			Aid:       item.Aid,
-			Title:     item.Title,
-			Pic:       item.Pic,
-			Desc:      item.Desc,
-			Duration:  item.Duration,
-			Tid:       item.Tid,
-			Tname:     item.Tname,
-			OwnerName: item.Owner.Name,
-			OwnerMid:  int64(item.Owner.Mid),
-			OwnerFace: item.Owner.Face,
-			AddAt:     item.AddAt,
-			Pubdate:   item.Pubdate,
-			View:      item.Stat.View,
-			Danmaku:   item.Stat.Danmaku,
-			Link:      "https://www.bilibili.com/video/" + item.Bvid,
-		})
-	}
-	if saveErr := database.SaveWatchLaterVideos(localVideos); saveErr != nil {
-		_ = saveErr
-	}
-
 	success = true
-	resultBytes, _ := json.Marshal(map[string]interface{}{
-		"total": len(localVideos),
-	})
+	resultBytes, _ := json.Marshal(res)
 	resultMsg = string(resultBytes)
 }
 
@@ -1234,8 +1202,15 @@ func deleteWatchLaterVideo(c *gin.Context) {
 		return
 	}
 
-	// Remove from local cache.
+	// Remove from local cache, and record the intent in the ledger so the next
+	// snapshot does not mistake this for an unexplained external removal.
 	_ = database.DeleteWatchLaterVideo(bvid)
+	now := time.Now().Unix()
+	_ = database.MarkLedgerDropped(bvid, "user_removed", now)
+	database.RecordLedgerOp(database.LedgerOp{
+		Ts: now, Bvid: bvid, Action: "drop", Actor: "user", Reason: "user_removed",
+		FromState: string(database.LedgerStateHot), ToState: string(database.LedgerStateDropped), RemoteOK: 1,
+	})
 
 	c.JSON(http.StatusOK, models.SuccessResponse(map[string]interface{}{
 		"bvid": bvid,
@@ -1314,6 +1289,12 @@ func batchDeleteWatchLaterVideos(c *gin.Context) {
 			continue
 		}
 		_ = database.DeleteWatchLaterVideo(bvid)
+		now := time.Now().Unix()
+		_ = database.MarkLedgerDropped(bvid, "user_removed", now)
+		database.RecordLedgerOp(database.LedgerOp{
+			Ts: now, Bvid: bvid, Action: "drop", Actor: "user", Reason: "user_removed",
+			FromState: string(database.LedgerStateHot), ToState: string(database.LedgerStateDropped), RemoteOK: 1,
+		})
 		results = append(results, delResult{Bvid: bvid, Success: true})
 		successCount++
 	}

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ### 新增
 
+- 稍后再看冷库：官方列表 1000 条配额不变，超出的视频自动沉入本地台账（`watchlater_ledger`），
+  支持检索、标签、备注、置顶、一键补回；新增 `/api/watchlater/backlog/*` 接口与默认任务
+  「稍后再看库存维护」（每 30 分钟先同步快照再按水位腾位）
+- 台账审计 `watchlater_ops`：记录每次移出/补回/已看完/导入的原因与远端返回码，
+  只保留最近 200 次快照运行（`watchlater_sync_runs`）
+- 稍后再看页新增「官方列表 / 待看台账」双视图与容量水位条，支持 `?view=backlog` 直达冷库
+- 「稍后再看库存维护」默认启用：每 30 分钟先拉官方列表再按水位维护；未配置 SESSDATA 时按
+  「已跳过」返回成功，不再每半小时写一条失败记录；旧库里的任务端点自动迁移为同步端点
 - 下载支持按 DASH 画质/音质 id 精确选流（含 dolby 与 flac 无损音轨），可选编码优先级
 - 分 P 下载：单 P 指定或整稿全量展开
 - 合集与番剧：合集按 `ugc_season` 真实展开，番剧支持 `ep`/`ss` 链接与整季下载

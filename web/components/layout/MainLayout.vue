@@ -6,7 +6,7 @@
     </aside>
 
     <!-- Main content area -->
-    <main class="h-full flex-1 overflow-x-hidden overflow-y-auto pb-16 md:pb-0">
+    <main class="h-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto pb-16 md:pb-0">
       <slot />
     </main>
 

@@ -34,6 +34,80 @@ type SyncConfig struct {
 	SyncDeleteToBilibili bool `yaml:"sync_delete_to_bilibili" json:"sync_delete_to_bilibili"`
 }
 
+// WatchLaterConfig controls the two-tier 稍后再看 rotation. The official list is
+// a hard 1000-item server quota, so the only viable strategy is keeping the hot
+// list below a watermark and parking the overflow in the local ledger.
+//
+// Defaults are applied in LoadConfig because a zero-value bool cannot express
+// "enabled by default"; Disabled and DisableAutoConsume are the opt-out flags.
+type WatchLaterConfig struct {
+	Disabled            bool   `yaml:"disabled" json:"disabled"`
+	Mode                string `yaml:"mode" json:"mode"` // observe | semi | auto
+	HotLimit            int    `yaml:"hot_limit" json:"hot_limit"`
+	HighWatermark       int    `yaml:"high_watermark" json:"high_watermark"`
+	LowWatermark        int    `yaml:"low_watermark" json:"low_watermark"`
+	GraceHours          int    `yaml:"grace_hours" json:"grace_hours"`
+	ActiveProgressHours int    `yaml:"active_progress_hours" json:"active_progress_hours"`
+	DailyEvictCap       int    `yaml:"daily_evict_cap" json:"daily_evict_cap"`
+	EvictBatch          int    `yaml:"evict_batch" json:"evict_batch"`
+	AddIntervalMs       int    `yaml:"add_interval_ms" json:"add_interval_ms"`
+	SyncIntervalMinutes int    `yaml:"sync_interval_minutes" json:"sync_interval_minutes"`
+	DisableAutoConsume  bool   `yaml:"disable_auto_consume" json:"disable_auto_consume"`
+}
+
+// Normalize fills the defaults the rotation engine depends on. Any value that
+// would break the invariants (low >= high, high > hot limit) is clamped rather
+// than rejected, so a partially written config still produces a safe run.
+func (c *WatchLaterConfig) Normalize() {
+	if c.Mode == "" {
+		c.Mode = "auto"
+	}
+	switch c.Mode {
+	case "observe", "semi", "auto":
+	default:
+		c.Mode = "auto"
+	}
+	if c.HotLimit <= 0 {
+		c.HotLimit = 1000
+	}
+	if c.HighWatermark <= 0 || c.HighWatermark >= c.HotLimit {
+		c.HighWatermark = max(c.HotLimit-20, 1)
+	}
+	if c.LowWatermark <= 0 || c.LowWatermark >= c.HighWatermark {
+		c.LowWatermark = max(c.HighWatermark-80, 1)
+	}
+	if c.GraceHours < 0 {
+		c.GraceHours = 72
+	}
+	if c.GraceHours == 0 {
+		c.GraceHours = 72
+	}
+	if c.ActiveProgressHours <= 0 {
+		c.ActiveProgressHours = 72
+	}
+	if c.DailyEvictCap <= 0 {
+		c.DailyEvictCap = 200
+	}
+	if c.EvictBatch <= 0 {
+		c.EvictBatch = 100
+	}
+	if c.AddIntervalMs < 0 {
+		c.AddIntervalMs = 600
+	}
+	if c.AddIntervalMs == 0 {
+		c.AddIntervalMs = 600
+	}
+	if c.SyncIntervalMinutes <= 0 {
+		c.SyncIntervalMinutes = 30
+	}
+}
+
+// AutoEvictAllowed reports whether the engine may move items out of the hot
+// list without an explicit user action.
+func (c WatchLaterConfig) AutoEvictAllowed() bool {
+	return !c.Disabled && c.Mode == "auto"
+}
+
 type AppearanceConfig struct {
 	DarkMode string `yaml:"dark_mode" json:"dark_mode"`
 }
@@ -78,6 +152,7 @@ type Config struct {
 	Server          ServerConfig     `yaml:"server" json:"server"`
 	Scheduler       SchedulerConfig  `yaml:"scheduler" json:"scheduler"`
 	Sync            SyncConfig       `yaml:"sync" json:"sync"`
+	WatchLater      WatchLaterConfig `yaml:"watchlater" json:"watchlater"`
 	Appearance      AppearanceConfig `yaml:"appearance" json:"appearance"`
 	Heatmap         HeatmapConfig    `yaml:"heatmap" json:"heatmap"`
 	Mcp             McpConfig        `yaml:"mcp" json:"mcp"`
@@ -159,6 +234,7 @@ func LoadConfig() (*Config, error) {
 		if cfg.Server.Port == 0 {
 			cfg.Server.Port = 8899
 		}
+		cfg.WatchLater.Normalize()
 
 		applyEnvOverrides(&cfg)
 

@@ -20,6 +20,7 @@ var (
 	HistoryDelURL            = "https://api.bilibili.com/x/web-interface/history/del"
 	VideoInfoURL             = "https://api.bilibili.com/x/web-interface/view"
 	WatchLaterURL            = "https://api.bilibili.com/x/v2/history/toview"
+	WatchLaterAddURL         = "https://api.bilibili.com/x/v2/history/toview/add"
 	WatchLaterDelURL         = "https://api.bilibili.com/x/v2/history/toview/del"
 	DynamicSpaceURL          = "https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space"
 	UserCardURL              = "https://api.bilibili.com/x/web-interface/card"
@@ -540,6 +541,7 @@ type WatchLaterItem struct {
 	Stat     VideoStat  `json:"stat"`
 	AddAt    int64      `json:"add_at"`
 	Pubdate  int64      `json:"pubdate"`
+	Progress int        `json:"progress"`
 }
 
 // WatchLaterData is the raw payload returned by /x/v2/history/toview.
@@ -636,6 +638,55 @@ func (c *Client) RemoveFromWatchLater(aid int64) error {
 		return &APIError{Code: resp.Code, Message: resp.Message}
 	}
 	return nil
+}
+
+// AddToWatchLater adds one video to the watch later list by bvid.
+// The endpoint accepts a single aid/bvid per request and returns 90001 when the
+// account already holds the maximum 1000 items, and 90003 when the video is gone.
+func (c *Client) AddToWatchLater(bvid string) error {
+	if c.BiliJct == "" {
+		return fmt.Errorf("bili_jct (csrf) is required to add watch later items")
+	}
+	if bvid == "" {
+		return fmt.Errorf("bvid is empty")
+	}
+	form := url.Values{}
+	form.Set("bvid", bvid)
+	form.Set("csrf", c.BiliJct)
+
+	body, err := c.PostForm(WatchLaterAddURL, form)
+	if err != nil {
+		return err
+	}
+	var resp BiliResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return fmt.Errorf("unmarshal response error: %w", err)
+	}
+	if resp.Code != 0 {
+		return &APIError{Code: resp.Code, Message: resp.Message}
+	}
+	return nil
+}
+
+// Watch later API result codes that the rotation engine has to tell apart.
+const (
+	WatchLaterCodeFull     = 90001 // 列表已满
+	WatchLaterCodeGone     = 90003 // 稿件已被删除
+	WatchLaterCodeNotLogin = -101
+	WatchLaterCodeCSRF     = -111
+)
+
+// APIErrorCode returns the Bilibili business code carried by err, or 0 when err
+// is a transport or parsing failure. It unwraps, because callers add context.
+func APIErrorCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Code
+	}
+	return 0
 }
 
 // DeleteBiliHistory 删除B站观看历史记录

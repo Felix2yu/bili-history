@@ -711,7 +711,13 @@ func TestInitDefaultTasksSeedAndMigrations(t *testing.T) {
 		TaskID: "sctest_empty_ep", Name: "空", Endpoint: "",
 		Method: "GET", ScheduleType: "daily", Enabled: 0, TaskType: "main",
 	}
-	for _, mt := range []database.MainTask{oldFetch, oldImport, custom, urlTask, slashless, empty} {
+	// Legacy install: the watch-later task was seeded pointing at the local-only
+	// maintenance endpoint, which never syncs the remote list.
+	legacyWatchLater := database.MainTask{
+		TaskID: "watchlater_maintenance", Name: "稍后再看库存维护", Endpoint: "/api/watchlater/backlog/maintain/wait",
+		Method: "POST", ScheduleType: "interval", IntervalValue: 30, IntervalUnit: "minutes", Enabled: 1, TaskType: "main",
+	}
+	for _, mt := range []database.MainTask{oldFetch, oldImport, custom, urlTask, slashless, empty, legacyWatchLater} {
 		if err := database.UpsertMainTask(mt); err != nil {
 			t.Fatalf("seed %s: %v", mt.TaskID, err)
 		}
@@ -733,6 +739,13 @@ func TestInitDefaultTasksSeedAndMigrations(t *testing.T) {
 	}
 	if mt, ok := scMainTask(t, "import_data"); !ok || mt.DependsOn != "fetch_history" {
 		t.Errorf("import_data DB DependsOn = %+v", mt)
+	}
+	// Watch-later task endpoint migration: legacy local-only -> sync-then-maintain.
+	if got := s.tasks["watchlater_maintenance"].Endpoint; got != "/api/watchlater/backlog/sync/wait" {
+		t.Errorf("watchlater_maintenance endpoint = %q, want /api/watchlater/backlog/sync/wait", got)
+	}
+	if mt, ok := scMainTask(t, "watchlater_maintenance"); !ok || mt.Endpoint != "/api/watchlater/backlog/sync/wait" {
+		t.Errorf("watchlater_maintenance DB endpoint = %+v", mt)
 	}
 	// Generic /api prefix sweep for user-defined tasks.
 	if got := s.tasks["sctest_legacy_ep"].Endpoint; got != "/api/viewing/stats" {

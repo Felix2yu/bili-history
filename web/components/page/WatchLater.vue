@@ -35,6 +35,9 @@
                     </h1>
                     <p class="mt-0.5 text-xs text-gray-500 md:text-sm dark:text-gray-400">
                       保存你想稍后观看的视频
+                      <span class="text-gray-400 dark:text-gray-500">
+                        · 热区 {{ backlogStats.hot_count }}/{{ backlogStats.capacity }}</span
+                      >
                     </p>
                   </div>
                 </div>
@@ -85,11 +88,33 @@
                   </div>
                 </div>
               </div>
+
+              <div class="mt-4 inline-flex items-center gap-1 rounded-xl bg-gray-100/80 p-1 dark:bg-white/5">
+                <button
+                  v-for="tab in tabs"
+                  :key="tab.value"
+                  class="flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium transition-colors"
+                  :class="
+                    viewMode === tab.value
+                      ? 'bg-white text-accent shadow-sm dark:bg-gray-700 dark:text-white'
+                      : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                  "
+                  @click="switchView(tab.value)"
+                >
+                  {{ tab.label }}
+                  <span
+                    v-if="tab.value === 'backlog'"
+                    class="rounded bg-gray-200 px-1 text-[0.625rem] text-gray-600 dark:bg-gray-600 dark:text-gray-200"
+                  >
+                    {{ backlogStats.counts.cold || 0 }}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="glass-card overflow-hidden">
+        <div v-if="viewMode === 'hot'" class="glass-card overflow-hidden">
           <div
             class="flex items-center justify-between border-b border-glass-border bg-white/30 px-5 py-3.5 dark:bg-white/5"
           >
@@ -383,6 +408,8 @@
             </div>
           </div>
         </div>
+
+        <WatchLaterBacklog v-else @changed="onBacklogChanged" />
       </div>
     </div>
 
@@ -475,7 +502,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
-import { useAsyncData } from '#imports';
+import { useAsyncData, useRoute } from '#imports';
 import { showNotify } from 'vant';
 import 'vant/es/notify/style';
 import {
@@ -483,12 +510,14 @@ import {
   getWatchLaterLocal,
   removeFromWatchLater,
   batchRemoveFromWatchLater,
-  batchCheckFavoriteStatus
+  batchCheckFavoriteStatus,
+  getWatchLaterBacklogStats
 } from '~/utils/api';
 import VideoGridCard from '../VideoGridCard.vue';
 import VideoFilterBar from '../VideoFilterBar.vue';
 import DownloadDialog from '../DownloadDialog.vue';
 import FavoriteDialog from '../FavoriteDialog.vue';
+import WatchLaterBacklog from './WatchLaterBacklog.vue';
 
 let imageObserver = null;
 
@@ -526,6 +555,14 @@ const syncing = ref(false);
 const deleting = ref(false);
 const error = ref('');
 const videos = ref([]);
+
+const route = useRoute();
+const viewMode = ref(route.query.view === 'backlog' ? 'backlog' : 'hot');
+const backlogStats = ref({ hot_count: 0, capacity: 1000, counts: {}, total: 0 });
+const tabs = [
+  { value: 'hot', label: '官方列表' },
+  { value: 'backlog', label: '待看台账' }
+];
 
 const sortKey = ref('add_at');
 const sortOrder = ref('desc');
@@ -749,6 +786,7 @@ if (initialData.value?.videos?.length > 0) {
 
 onMounted(async () => {
   initImageObserver();
+  fetchBacklogStats();
   if (videos.value.length === 0) {
     await fetchLocal();
   }
@@ -816,6 +854,30 @@ async function syncFromBilibili() {
     syncing.value = false;
   }
   checkFavoriteStatus();
+}
+
+async function fetchBacklogStats() {
+  try {
+    const response = await getWatchLaterBacklogStats();
+    if (response.data.status === 'success') {
+      backlogStats.value = response.data.data;
+    }
+  } catch (e) {
+    console.warn('读取待看台账统计失败:', e);
+  }
+}
+
+async function onBacklogChanged() {
+  await fetchBacklogStats();
+  await syncFromBilibili();
+}
+
+function switchView(mode) {
+  viewMode.value = mode;
+  if (mode === 'hot') {
+    syncFromBilibili();
+  }
+  fetchBacklogStats();
 }
 
 async function checkFavoriteStatus() {

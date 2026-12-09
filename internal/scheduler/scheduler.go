@@ -227,6 +227,7 @@ func (s *Scheduler) initDefaultTasks() {
 		{TaskID: "import_data", Name: "导入数据", Endpoint: "/api/importSqlite/import_data_sqlite", Method: "POST", ScheduleType: "chain", DependsOn: "fetch_history", Enabled: 0, TaskType: "main"},
 		{TaskID: "analyze_data", Name: "分析数据", Endpoint: "/api/analysis/analyze", Method: "POST", ScheduleType: "chain", DependsOn: "import_data", Enabled: 0, TaskType: "main"},
 		{TaskID: "send_daily_report", Name: "发送每日报告", Endpoint: "/api/log/send", Method: "POST", ScheduleType: "chain", DependsOn: "analyze_data", Enabled: 0, TaskType: "main"},
+		{TaskID: "watchlater_maintenance", Name: "稍后再看库存维护", Endpoint: "/api/watchlater/backlog/sync/wait", Method: "POST", ScheduleType: "interval", IntervalValue: 30, IntervalUnit: "minutes", Enabled: 1, TaskType: "main"},
 	}
 
 	addedCount := 0
@@ -274,6 +275,31 @@ func (s *Scheduler) initDefaultTasks() {
 				existing.DependsOn = d.DependsOn
 				s.mu.Unlock()
 			}
+		}
+	}
+
+	// 迁移：稍后再看库存维护任务从只读的本地维护端点改为「先同步远端再维护」的端点。
+	// 旧库安装时写入的是 maintain 端点，若不改，定时任务永远看不到其他设备新增的视频。
+	watchLaterLegacyEndpoints := map[string]bool{
+		"/api/watchlater/backlog/maintain/wait": true,
+		"/api/watchlater/backlog/maintain":      true,
+	}
+	s.mu.RLock()
+	watchLaterTask, hasWatchLaterTask := s.tasks["watchlater_maintenance"]
+	currentWatchLaterEndpoint := ""
+	if hasWatchLaterTask {
+		currentWatchLaterEndpoint = watchLaterTask.Endpoint
+	}
+	s.mu.RUnlock()
+	if hasWatchLaterTask && watchLaterLegacyEndpoints[currentWatchLaterEndpoint] {
+		target := "/api/watchlater/backlog/sync/wait"
+		utils.LogInfo("修正任务 endpoint: watchlater_maintenance %s -> %s", currentWatchLaterEndpoint, target)
+		if err := database.UpdateTaskEndpoint("watchlater_maintenance", target); err != nil {
+			utils.LogError("修正任务 endpoint 失败: watchlater_maintenance: %v", err)
+		} else {
+			s.mu.Lock()
+			watchLaterTask.Endpoint = target
+			s.mu.Unlock()
 		}
 	}
 

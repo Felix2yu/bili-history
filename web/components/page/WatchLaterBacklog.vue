@@ -528,7 +528,7 @@ async function togglePin(item) {
       item.pinned = !item.pinned;
       showNotify({ type: 'success', message: item.pinned ? '已置顶，不会被自动腾出' : '已取消置顶' });
     }
-  } catch (e) {
+  } catch {
     showNotify({ type: 'danger', message: '操作失败' });
   }
 }
@@ -545,7 +545,7 @@ async function editMeta(item) {
       item.note = note;
       showNotify({ type: 'success', message: '已保存' });
     }
-  } catch (e) {
+  } catch {
     showNotify({ type: 'danger', message: '保存失败' });
   }
 }

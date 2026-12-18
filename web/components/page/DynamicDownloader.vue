@@ -216,6 +216,7 @@ import { ref, computed, onUnmounted, watch, nextTick } from 'vue';
 import { showDialog } from 'vant';
 import 'vant/es/dialog/style';
 import { toStaticUrl, normalizeImageUrl } from '~/utils/imageUrl';
+import { confirmDialog } from '~/composables/useConfirm';
 import DynamicCardVideo from '~/components/dynamic/DynamicCardVideo';
 import DynamicCardNormal from '~/components/dynamic/DynamicCardNormal';
 import SimpleSearchBar from '~/components/SimpleSearchBar';
@@ -608,7 +609,13 @@ const toggleSelectAll = () => {
 
 const batchDelete = async () => {
   if (selectedIds.value.length === 0) return;
-  if (!confirm(`确定要删除选中的 ${selectedIds.value.length} 条动态吗？`)) return;
+  const confirmed = await confirmDialog({
+    title: '批量删除动态',
+    message: `确定要删除选中的 ${selectedIds.value.length} 条动态吗？此操作不可恢复。`,
+    danger: true,
+    confirmText: '删除'
+  });
+  if (!confirmed) return;
 
   addLog(`开始批量删除 ${selectedIds.value.length} 条动态...`);
   let deletedCount = 0;

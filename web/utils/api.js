@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { ApiError, createHttpClient } from './http-client';
 // 导入通知组件
 import 'vant/es/notify/style';
 
@@ -81,6 +82,85 @@ export const updateInstanceBaseUrl = (newBaseUrl) => {
   instance.defaults.baseURL = newBaseUrl;
 };
 
+const resolveStandardErrorMessage = (ctx) => {
+  const body = ctx.json;
+  if (body && typeof body === 'object') {
+    if (typeof body.message === 'string' && body.message) return body.message;
+    if (typeof body.error === 'string' && body.error) return body.error;
+  }
+  return undefined;
+};
+
+// 标准传输核心与旧 axios 实例共用同一个运行时 baseURL；该仓大量调用方仍读取
+// response.data，因此这里再提供一层 axios 形态的兼容返回。
+const standardHttpClient = createHttpClient({
+  baseUrl: BASE_URL,
+  timeoutMs: 15000,
+  credentials: 'same-origin',
+  resolveErrorMessage: resolveStandardErrorMessage
+});
+
+const appendQueryParams = (path, params) => {
+  if (!params) return path;
+  const search = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null) search.append(key, String(value));
+  });
+  const query = search.toString();
+  if (!query) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}${query}`;
+};
+
+const toAxiosLikeError = (error) => {
+  if (!(error instanceof ApiError)) return error;
+  const axiosLikeError = new Error(error.message);
+  axiosLikeError.name = 'AxiosError';
+  axiosLikeError.response = {
+    status: error.status,
+    statusText: '',
+    data: error.body
+  };
+  axiosLikeError.request = {};
+  return axiosLikeError;
+};
+
+export const standardRequest = (path, options = {}) => {
+  return standardHttpClient.request(path, options);
+};
+
+export const standardAxiosRequest = async (config = {}) => {
+  const method = String(config.method || 'get').toUpperCase();
+  const path = appendQueryParams(config.url || '', config.params);
+  const headers = { ...(config.headers || {}) };
+  let body = config.data;
+
+  if (body !== undefined && body !== null && typeof body === 'object') {
+    if (
+      !(typeof FormData !== 'undefined' && body instanceof FormData) &&
+      !(typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) &&
+      !(typeof Blob !== 'undefined' && body instanceof Blob)
+    ) {
+      body = JSON.stringify(body);
+      if (!Object.keys(headers).some((key) => key.toLowerCase() === 'content-type')) {
+        headers['Content-Type'] = 'application/json';
+      }
+    }
+  }
+
+  try {
+    const data = await standardHttpClient.request(path, {
+      method,
+      headers,
+      body,
+      signal: config.signal,
+      timeoutMs: config.timeout
+    });
+    return { data, status: 200, statusText: 'OK', headers: {}, config };
+  } catch (error) {
+    throw toAxiosLikeError(error);
+  }
+};
+
 // 历史记录相关接口
 export const getBiliHistory2024 = (
   page,
@@ -145,12 +225,6 @@ export const getVideoCategories = () => {
 export const getMainCategories = () => {
   return instance.get(`/categories/main-categories`);
 };
-
-
-
-
-
-
 
 // 观看时间分析相关接口已拆分为以下独立接口：
 // - getViewingMonthlyStats: 月度统计分析
@@ -297,11 +371,6 @@ export const getFavoritesAnalysis = async () => {
 export const getWatchLaterAnalysis = async () => {
   return instance.get('/viewing/watchlater-analysis');
 };
-
-
-
-
-
 
 // 实时更新历史记录
 export const updateBiliHistoryRealtime = (syncDeleted = false) => {
@@ -594,12 +663,14 @@ export const getAllRemarks = (page = 1, size = 10, sortOrder = 0) => {
 // 图片管理相关接口
 // 获取图片下载状态
 export const getImagesStatus = () => {
-  return instance.get('/images/status');
+  return standardAxiosRequest({ method: 'GET', url: '/images/status' });
 };
 
 // 开始下载图片
 export const startImagesDownload = (year = null, useSessdata = true) => {
-  return instance.post('/images/start', null, {
+  return standardAxiosRequest({
+    method: 'POST',
+    url: '/images/start',
     params: {
       year,
       use_sessdata: useSessdata
@@ -609,12 +680,12 @@ export const startImagesDownload = (year = null, useSessdata = true) => {
 
 // 停止下载图片
 export const stopImagesDownload = () => {
-  return instance.post('/images/stop');
+  return standardAxiosRequest({ method: 'POST', url: '/images/stop' });
 };
 
 // 清空图片
 export const clearImages = () => {
-  return instance.post('/images/clear');
+  return standardAxiosRequest({ method: 'POST', url: '/images/clear' });
 };
 
 // SSE 下载流：后端每条 data 是一个 JSON 事件（log / progress / done）。
@@ -727,7 +798,11 @@ const downloadPayload = (options = {}) => {
 // 下载单个视频（url 可以是 BV 号、完整链接或番剧链接）
 export const downloadVideo = async (url, options = {}, callbacks = {}) => {
   const { signal, ...payload } = options;
-  return postSse('/download/download_video', { url, ...downloadPayload(payload) }, { ...callbacks, signal });
+  return postSse(
+    '/download/download_video',
+    { url, ...downloadPayload(payload) },
+    { ...callbacks, signal }
+  );
 };
 
 // 检查 FFmpeg 安装状态

@@ -281,9 +281,9 @@
 import { ref, onMounted, onUnmounted } from 'vue';
 import { useAsyncData } from '#imports';
 import { getImagesStatus, startImagesDownload, stopImagesDownload, clearImages } from '~/utils/api';
-import { showNotify, showDialog } from 'vant';
+import { confirmDialog } from '~/composables/useConfirm';
+import { showNotify } from 'vant';
 import 'vant/es/notify/style';
-import 'vant/es/dialog/style';
 
 const status = ref(null);
 const isDownloading = ref(false);
@@ -351,17 +351,15 @@ const handleDownloadClick = async () => {
     // 如果已经在停止过程中，直接返回
     if (isStoppingDownload.value) return;
 
-    // 显示确认对话框
-    try {
-      await showDialog({
-        title: '确认停止',
-        message: '确定要停止当前下载任务吗？',
-        showCancelButton: true,
-        confirmButtonText: '确认停止',
-        cancelButtonText: '取消',
-        confirmButtonColor: '#ef4444'
-      });
+    const confirmed = await confirmDialog({
+      title: '确认停止',
+      message: '确定要停止当前下载任务吗？',
+      danger: true,
+      confirmText: '确认停止'
+    });
+    if (!confirmed) return;
 
+    try {
       // 设置停止状态，防止重复点击
       isStoppingDownload.value = true;
 
@@ -427,16 +425,15 @@ const handleDownloadClick = async () => {
 
 // 处理清空图片
 const handleClear = async () => {
-  try {
-    await showDialog({
-      title: '确认清空',
-      message: '确定要清空所有图片和下载状态吗？此操作不可恢复。',
-      showCancelButton: true,
-      confirmButtonText: '确认清空',
-      cancelButtonText: '取消',
-      confirmButtonColor: '#ef4444'
-    });
+  const confirmed = await confirmDialog({
+    title: '确认清空',
+    message: '确定要清空所有图片和下载状态吗？此操作不可恢复。',
+    danger: true,
+    confirmText: '确认清空'
+  });
+  if (!confirmed) return;
 
+  try {
     const response = await clearImages();
     if (response.data.status === 'success') {
       showNotify({
@@ -449,8 +446,6 @@ const handleClear = async () => {
       throw new Error(response.data.message || '清空失败');
     }
   } catch (error) {
-    if (error.toString().includes('cancel')) return;
-
     showNotify({
       type: 'danger',
       message:

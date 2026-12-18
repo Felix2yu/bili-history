@@ -223,6 +223,7 @@
 import { computed, ref, onMounted, onUnmounted } from 'vue';
 import { openInBrowser } from '~/utils/openUrl';
 import { toStaticUrl, normalizeImageUrl } from '~/utils/imageUrl';
+import { confirmDialog } from '~/composables/useConfirm';
 import { deleteDynamicItem } from '~/utils/api';
 
 const props = defineProps({
@@ -242,7 +243,13 @@ const displayFaceUrl = computed(() => {
 
 const handleDelete = async () => {
   if (!props.item?.id_str) return;
-  if (!confirm('确定要删除这条动态吗？')) return;
+  const confirmed = await confirmDialog({
+    title: '删除动态',
+    message: '确定要删除这条动态吗？此操作不可恢复。',
+    danger: true,
+    confirmText: '删除'
+  });
+  if (!confirmed) return;
   try {
     await deleteDynamicItem(props.item.id_str);
     emit('deleted', props.item.id_str);

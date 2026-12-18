@@ -5,6 +5,7 @@
     </NuxtLayout>
     <PwaUpdatePrompt />
     <PwaInstallPrompt />
+    <ConfirmHost />
   </div>
 </template>
 

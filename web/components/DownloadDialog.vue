@@ -350,6 +350,7 @@ import {
 } from '~/utils/api';
 import { showNotify } from 'vant';
 import 'vant/es/notify/style';
+import { confirmDialog } from '~/composables/useConfirm';
 import { normalizeImageUrl } from '~/utils/imageUrl.js';
 
 defineOptions({
@@ -1253,9 +1254,15 @@ watch(
 );
 
 // 处理关闭弹窗
-const handleClose = () => {
+const handleClose = async () => {
   if (isDownloading.value) {
-    if (!confirm('下载正在进行中，确定要关闭吗？')) {
+    const confirmed = await confirmDialog({
+      title: '取消下载并关闭？',
+      message: '下载正在进行中，关闭窗口将取消当前下载任务。',
+      danger: true,
+      confirmText: '关闭下载'
+    });
+    if (!confirmed) {
       return;
     }
   }

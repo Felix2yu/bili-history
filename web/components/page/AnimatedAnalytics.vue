@@ -134,9 +134,7 @@
 
 <script setup>
 import { ref, watch, onMounted } from 'vue';
-import {
-  getViewingBundle
-} from '~/utils/api';
+import { getViewingBundle } from '~/utils/api';
 import OverviewPage from '../analytics/pages/OverviewPage.vue';
 import StreakPage from '../analytics/pages/StreakPage.vue';
 import TimeAnalysisPage from '../analytics/pages/TimeAnalysisPage.vue';

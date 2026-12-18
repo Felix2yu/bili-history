@@ -968,7 +968,6 @@ const batchCheckFavorites = async () => {
           favorite_folders: item.favorite_folders || []
         };
       });
-
     }
   } catch (error) {
     console.error('批量检查收藏状态失败:', error);

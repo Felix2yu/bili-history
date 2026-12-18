@@ -361,9 +361,9 @@ import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { getLoginStatus, logout, checkDataIntegrity, getIntegrityCheckConfig } from '~/utils/api';
 import { normalizeImageUrl } from '~/utils/imageUrl';
-import { showNotify, showDialog } from 'vant';
+import { confirmDialog } from '~/composables/useConfirm';
+import { showNotify } from 'vant';
 import 'vant/es/notify/style';
-import 'vant/es/dialog/style';
 import LoginDialog from './LoginDialog.vue';
 
 // compact 仅模板使用（script 内不引用），故不赋值给变量
@@ -402,21 +402,18 @@ const checkLoginStatus = async () => {
   }
 };
 
-const handleLoginClick = () => {
+const handleLoginClick = async () => {
   if (!isLoggedIn.value) {
     showLoginDialog.value = true;
-  } else {
-    showDialog({
-      title: '确认退出',
-      message: '确定要退出登录吗？',
-      showCancelButton: true,
-      confirmButtonText: '确认',
-      cancelButtonText: '取消',
-      confirmButtonColor: 'var(--accent)'
-    })
-      .then(() => handleLogout())
-      .catch(() => {});
+    return;
   }
+
+  const confirmed = await confirmDialog({
+    title: '确认退出',
+    message: '确定要退出登录吗？',
+    confirmText: '退出'
+  });
+  if (confirmed) await handleLogout();
 };
 
 const handleLogout = async () => {

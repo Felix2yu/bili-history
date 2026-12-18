@@ -16,7 +16,9 @@
               >{{ capacityText }}</span
             >
           </div>
-          <div class="mt-2 h-1.5 w-64 max-w-full overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700">
+          <div
+            class="mt-2 h-1.5 w-64 max-w-full overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
+          >
             <div
               class="h-full rounded-full transition-all duration-300"
               :class="capacityBarClass"
@@ -25,7 +27,9 @@
           </div>
           <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
             腾位水位 {{ stats.high_watermark }} / {{ stats.low_watermark }} · 冷库
-            <span class="font-medium text-gray-700 dark:text-gray-300">{{ stats.counts.cold || 0 }}</span>
+            <span class="font-medium text-gray-700 dark:text-gray-300">{{
+              stats.counts.cold || 0
+            }}</span>
             条 · 已看完 {{ stats.counts.consumed || 0 }} 条 · 共收录 {{ stats.total }} 条
           </p>
           <p v-if="stats.pending_evict > 0" class="mt-1 text-xs text-amber-600 dark:text-amber-400">
@@ -144,14 +148,28 @@
 
       <div v-if="loading" class="flex justify-center py-16">
         <svg class="h-5 w-5 animate-spin text-accent" fill="none" viewBox="0 0 24 24">
-          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+          <circle
+            class="opacity-25"
+            cx="12"
+            cy="12"
+            r="10"
+            stroke="currentColor"
+            stroke-width="4"
+          />
+          <path
+            class="opacity-75"
+            fill="currentColor"
+            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+          />
         </svg>
       </div>
 
       <div v-else-if="error" class="py-16 text-center">
         <p class="text-sm font-medium text-red-500">{{ error }}</p>
-        <button class="mt-4 rounded-xl bg-accent px-4 py-2 text-xs font-medium text-white" @click="reload">
+        <button
+          class="mt-4 rounded-xl bg-accent px-4 py-2 text-xs font-medium text-white"
+          @click="reload"
+        >
           重试
         </button>
       </div>
@@ -183,8 +201,18 @@
               @error="$event.target.style.visibility = 'hidden'"
             />
             <div v-else class="flex h-full w-full items-center justify-center text-gray-400">
-              <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              <svg
+                class="h-5 w-5"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                stroke-width="1.6"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
+                />
               </svg>
             </div>
           </a>
@@ -219,7 +247,10 @@
               <span v-if="item.tags" class="text-accent/80">#{{ item.tags }}</span>
               <span v-if="item.note"> · {{ item.note }}</span>
             </p>
-            <p v-if="item.progress > 0 && item.duration > 0" class="mt-1 text-[0.6875rem] text-gray-400">
+            <p
+              v-if="item.progress > 0 && item.duration > 0"
+              class="mt-1 text-[0.6875rem] text-gray-400"
+            >
               看到 {{ fmtDuration(item.progress) }} / {{ fmtDuration(item.duration) }}
             </p>
           </div>
@@ -246,8 +277,18 @@
               :title="item.pinned ? '取消置顶' : '置顶，永不自动腾出'"
               @click="togglePin(item)"
             >
-              <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" :fill="item.pinned ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.8">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.539 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.196-1.539-1.118l1.518-4.674a1 1 0 00-.363-1.118L2.98 10.1c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
+              <svg
+                class="h-3.5 w-3.5"
+                viewBox="0 0 24 24"
+                :fill="item.pinned ? 'currentColor' : 'none'"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.539 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.196-1.539-1.118l1.518-4.674a1 1 0 00-.363-1.118L2.98 10.1c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"
+                />
               </svg>
             </button>
             <button
@@ -255,16 +296,31 @@
               title="编辑标签与备注"
               @click="editMeta(item)"
             >
-              <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+              <svg
+                class="h-3.5 w-3.5"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+                />
               </svg>
             </button>
           </div>
         </li>
       </ul>
 
-      <div v-if="list.length > 0" class="flex items-center justify-between border-t border-glass-border px-5 py-3">
-        <span class="text-xs text-gray-500 dark:text-gray-400">共 {{ total }} 条，第 {{ page }} 页</span>
+      <div
+        v-if="list.length > 0"
+        class="flex items-center justify-between border-t border-glass-border px-5 py-3"
+      >
+        <span class="text-xs text-gray-500 dark:text-gray-400"
+          >共 {{ total }} 条，第 {{ page }} 页</span
+        >
         <div class="flex gap-2">
           <button
             class="rounded-lg px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-100 disabled:opacity-40 dark:text-gray-400 dark:hover:bg-gray-700"
@@ -526,7 +582,10 @@ async function togglePin(item) {
     const res = await pinWatchLaterBacklog(item.bvid, !item.pinned, item.priority || 0);
     if (res.data.status === 'success') {
       item.pinned = !item.pinned;
-      showNotify({ type: 'success', message: item.pinned ? '已置顶，不会被自动腾出' : '已取消置顶' });
+      showNotify({
+        type: 'success',
+        message: item.pinned ? '已置顶，不会被自动腾出' : '已取消置顶'
+      });
     }
   } catch {
     showNotify({ type: 'danger', message: '操作失败' });

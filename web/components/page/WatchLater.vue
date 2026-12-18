@@ -89,7 +89,9 @@
                 </div>
               </div>
 
-              <div class="mt-4 inline-flex items-center gap-1 rounded-xl bg-gray-100/80 p-1 dark:bg-white/5">
+              <div
+                class="mt-4 inline-flex items-center gap-1 rounded-xl bg-gray-100/80 p-1 dark:bg-white/5"
+              >
                 <button
                   v-for="tab in tabs"
                   :key="tab.value"

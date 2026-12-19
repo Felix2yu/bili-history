@@ -81,7 +81,7 @@ func main() {
 				params.Path,
 			)
 		},
-		SkipPaths: []string{"/health", "/api/images/proxy"},
+		SkipPaths: []string{"/health", "/healthz", "/api/images/proxy"},
 	}))
 	r.Use(gin.Recovery())
 	// task_id may contain "/" (e.g., "/fetch/bili-history").
@@ -153,6 +153,8 @@ func main() {
 		utils.LogSuccess("MCP 服务已启用，路径: %s", mcpPath)
 	}
 
+	// /healthz 是跨仓库统一探活入口（见 .github/docs/api-contract.md），/health 保留为别名。
+	r.GET("/healthz", healthHandler(sched))
 	r.GET("/health", healthHandler(sched))
 	api.GET("/health", healthHandler(sched))
 
@@ -224,6 +226,7 @@ func availableEndpointsHandler(r *gin.Engine) gin.HandlerFunc {
 
 		skipPaths := map[string]bool{
 			"/health":     true,
+			"/healthz":    true,
 			"/routes":     true,
 			"/api/health": true,
 			"/api/routes": true,

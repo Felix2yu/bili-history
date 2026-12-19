@@ -27,7 +27,7 @@ services:
       - BACKUP_SQLITE_CMD=/app/bili-history backup
       - BACKUP_SQLITE_EXT=zip
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8899/health || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8899/healthz || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10

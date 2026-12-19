@@ -706,26 +706,34 @@ func updateMcpNode(node *yaml.Node, mcp *McpConfig) {
 	getOrAddInt("max_page_size", mcp.MaxPageSize)
 }
 
+// envValue 读取环境变量：优先 BILI_HISTORY_<KEY>，兼容无前缀旧名称 <KEY>。
+func envValue(key string) string {
+	if v := os.Getenv("BILI_HISTORY_" + key); v != "" {
+		return v
+	}
+	return os.Getenv(key)
+}
+
 func applyEnvOverrides(cfg *Config) {
-	if v := os.Getenv("SESSDATA"); v != "" {
+	if v := envValue("SESSDATA"); v != "" {
 		cfg.SESSDATA = v
 	}
-	if v := os.Getenv("BILI_HISTORY_API_TOKEN"); v != "" {
+	if v := envValue("API_TOKEN"); v != "" {
 		cfg.APIToken = v
 	}
-	if v := os.Getenv("BILI_JCT"); v != "" {
+	if v := envValue("BILI_JCT"); v != "" {
 		cfg.BiliJct = v
 	}
-	if v := os.Getenv("DEDE_USER_ID"); v != "" {
+	if v := envValue("DEDE_USER_ID"); v != "" {
 		cfg.DedeUserID = v
 	}
-	if v := os.Getenv("DEDE_USER_ID_CKMD5"); v != "" {
+	if v := envValue("DEDE_USER_ID_CKMD5"); v != "" {
 		cfg.DedeUserIDCkMd5 = v
 	}
-	if v := os.Getenv("SERVER_HOST"); v != "" {
+	if v := envValue("SERVER_HOST"); v != "" {
 		cfg.Server.Host = v
 	}
-	if v := os.Getenv("SERVER_PORT"); v != "" {
+	if v := envValue("SERVER_PORT"); v != "" {
 		if port, err := strconv.Atoi(v); err == nil && port > 0 {
 			cfg.Server.Port = port
 		}

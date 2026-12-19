@@ -16,12 +16,12 @@ RUN --mount=type=cache,target=/var/cache/apk,sharing=locked \
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
     TZ=Asia/Shanghai \
-    SESSDATA="" \
-    BILI_JCT="" \
-    DEDE_USER_ID="" \
-    DEDE_USER_ID_CKMD5="" \
-    SERVER_HOST=0.0.0.0 \
-    SERVER_PORT=8899 \
+    BILI_HISTORY_SESSDATA="" \
+    BILI_HISTORY_BILI_JCT="" \
+    BILI_HISTORY_DEDE_USER_ID="" \
+    BILI_HISTORY_DEDE_USER_ID_CKMD5="" \
+    BILI_HISTORY_SERVER_HOST=0.0.0.0 \
+    BILI_HISTORY_SERVER_PORT=8899 \
     APP_DATA_DIR="/app/config /app/output"
 
 WORKDIR /app
@@ -40,7 +40,7 @@ RUN mkdir -p /app/output
 EXPOSE 8899
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8899/health >/dev/null || exit 1
+  CMD wget -qO- http://127.0.0.1:8899/healthz >/dev/null || exit 1
 
 # 原入口用 tini + su-exec；基镜的入口直接 exec 到 PID 1，Go 的 os/exec 会回收子进程，
 # 不再需要额外的 init。

@@ -285,3 +285,31 @@ func TestUpdateServerNodeWithDataIntegrity(t *testing.T) {
 		t.Errorf("server 节点更新异常:\n%s", buf.String())
 	}
 }
+
+func TestApplyEnvOverridesPrefixed(t *testing.T) {
+	envs := map[string]string{
+		"BILI_HISTORY_SESSDATA":           "p_sess",
+		"BILI_HISTORY_API_TOKEN":          "p_token",
+		"BILI_HISTORY_BILI_JCT":           "p_jct",
+		"BILI_HISTORY_DEDE_USER_ID":       "p_uid",
+		"BILI_HISTORY_DEDE_USER_ID_CKMD5": "p_md5",
+		"BILI_HISTORY_SERVER_HOST":        "0.0.0.0",
+		"BILI_HISTORY_SERVER_PORT":        "9999",
+		"SESSDATA":                        "legacy_sess",
+		"BILI_JCT":                        "legacy_jct",
+	}
+	for k, v := range envs {
+		t.Setenv(k, v)
+	}
+	cfg := &Config{}
+	applyEnvOverrides(cfg)
+	if cfg.SESSDATA != "p_sess" || cfg.APIToken != "p_token" || cfg.BiliJct != "p_jct" {
+		t.Errorf("前缀变量应优先: %+v", cfg)
+	}
+	if cfg.DedeUserID != "p_uid" || cfg.DedeUserIDCkMd5 != "p_md5" {
+		t.Errorf("用户信息覆盖失败: %+v", cfg)
+	}
+	if cfg.Server.Host != "0.0.0.0" || cfg.Server.Port != 9999 {
+		t.Errorf("服务地址覆盖失败: %+v", cfg.Server)
+	}
+}

@@ -1928,7 +1928,8 @@ func GetViewingOverview(year int) (*ViewingOverview, error) {
 		maxSlot := ""
 		maxPercentage := 0.0
 		for slot, activity := range details.TimeSlotActivity {
-			if activity.Percentage > maxPercentage {
+			// 同百分比时按名称排序取第一个，避免 map 遍历顺序导致报告文案在两次调用间漂移。
+			if activity.Percentage > maxPercentage || (activity.Percentage == maxPercentage && slot < maxSlot) {
 				maxPercentage = activity.Percentage
 				maxSlot = slot
 			}

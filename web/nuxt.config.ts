@@ -105,10 +105,19 @@ export default defineNuxtConfig({
       navigateFallbackDenylist: [/^\/api\//, /^\/_nuxt\//],
       runtimeCaching: [
         {
+          // 数据接口：在线优先（5 秒超时回退），离线时读取上次缓存；
+          // 原先是 NetworkOnly，离线打开只剩壳、所有页面都报加载失败。
           urlPattern: /^\/api\/.*/i,
-          handler: 'NetworkOnly',
+          method: 'GET',
+          handler: 'NetworkFirst',
           options: {
-            cacheName: 'api-cache'
+            cacheName: 'api-cache',
+            networkTimeoutSeconds: 5,
+            expiration: {
+              maxEntries: 200,
+              maxAgeSeconds: 60 * 60 * 24 * 7
+            },
+            cacheableResponse: { statuses: [0, 200] }
           }
         },
         {

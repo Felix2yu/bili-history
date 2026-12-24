@@ -18,7 +18,7 @@
     "format:check": "prettier . --check"
   },
   "dependencies": {
-    "@pinia/nuxt": "^1.0.3",
+    "@pinia/nuxt": "^1.0.4",
     "@vueuse/core": "^15.1.0",
     "@vueuse/nuxt": "^15.1.0",
     "artplayer": "^5.4.0",
@@ -28,18 +28,18 @@
     "echarts-wordcloud": "^2.1.0",
     "gsap": "^3.15.1",
     "nuxt": "4.7.1",
-    "pinia": "^4.1.0",
+    "pinia": "^4.1.1",
     "vant": "^4.10.2",
-    "vue": "^3.5.47",
+    "vue": "^3.5.48",
     "vue-echarts": "^8.4.0",
-    "vue-router": "^5.7.1"
+    "vue-router": "^5.7.6"
   },
   "devDependencies": {
     "@nuxt/eslint": "^1.17.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.12",
     "@vite-pwa/nuxt": "^2.0.5",
-    "@vue/runtime-core": "^3.5.47",
+    "@vue/runtime-core": "^3.5.48",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "postcss": "^8.5.35",

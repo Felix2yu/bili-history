@@ -62,8 +62,9 @@ Bilibili 观看历史记录管理与分析工具
 - 连续失败自动暂停 + 告警
 
 ### MCP 服务
-- MCP Streamable HTTP 协议，AI 客户端可读取本地历史记录
-- Bearer Token 认证
+- MCP Streamable HTTP 协议（无状态、JSON 响应，对齐 `.github/docs/mcp-contract.md`），AI 客户端可读取本地历史记录
+- 官方 `github.com/modelcontextprotocol/go-sdk` 实现：11 个只读工具（均带 `readOnlyHint`）+ 3 个 resource
+- Bearer Token 认证（`Authorization: Bearer <token>`，缺前缀即拒）
 
 ### 外部播放器同步（满屏）
 - `POST /api/watch-progress/query` 按 bvid 列表批量查询观看状态（≤500 个），`POST /api/watch-progress/ping` 检查连接

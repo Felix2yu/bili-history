@@ -14,3 +14,4 @@
 ## Backend
 - Language: Go
 - Binary: `bilibili-history-go` (do not commit, add to .gitignore)
+- MCP server (`/mcp`, read-only) follows `.github/docs/mcp-contract.md`: official go-sdk, stateless Streamable HTTP, `readOnlyHint` annotations

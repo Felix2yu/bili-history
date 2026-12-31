@@ -24,7 +24,29 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
+type exportFileEntry struct {
+	path    string
+	created time.Time
+}
+
+// exportFileTTL 导出产物保留时长：过期后任务与文件一并清理，避免未下载的导出永久驻留。
+const exportFileTTL = 30 * time.Minute
+
 var asyncExportFiles sync.Map
+
+// storeExportFile 记录导出产物，并顺手清理过期条目（含落盘文件）。
+func storeExportFile(taskID, filePath string) {
+	now := time.Now()
+	asyncExportFiles.Range(func(k, v interface{}) bool {
+		entry, ok := v.(exportFileEntry)
+		if ok && now.Sub(entry.created) > exportFileTTL {
+			asyncExportFiles.Delete(k)
+			_ = os.Remove(entry.path)
+		}
+		return true
+	})
+	asyncExportFiles.Store(taskID, exportFileEntry{path: filePath, created: now})
+}
 
 func RegisterConfigRoutes(r *gin.RouterGroup) {
 	configGroup := r.Group("/config")
@@ -217,7 +239,7 @@ func RegisterDeleteRoutes(r *gin.RouterGroup) {
 }
 
 func batchDeleteHistory(c *gin.Context) {
-	body, err := io.ReadAll(c.Request.Body)
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 4<<20))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, models.ErrorResponse("读取请求体失败"))
 		return
@@ -985,6 +1007,13 @@ func exportToExcel(c *gin.Context) {
 		return
 	}
 
+	select {
+	case exportSlots <- struct{}{}:
+	default:
+		c.JSON(http.StatusOK, models.ErrorResponse("已有导出任务正在进行，请稍后再试"))
+		return
+	}
+
 	taskID, _ := scheduler.StartAsyncTask("导出Excel")
 
 	go doExportToExcel(taskID, body.Years)
@@ -995,7 +1024,11 @@ func exportToExcel(c *gin.Context) {
 	}))
 }
 
+// exportSlots 限制同时进行的 Excel 导出数量，避免多个导出并发撑高内存。
+var exportSlots = make(chan struct{}, 2)
+
 func doExportToExcel(taskID string, years []int) {
+	defer func() { <-exportSlots }()
 	success := false
 	resultMsg := ""
 	errMsg := ""
@@ -1050,39 +1083,38 @@ func doExportToExcel(taskID string, years []int) {
 			return
 		}
 
-		headers := []string{"日期", "时间", "标题", "UP主", "分区", "时长(秒)", "BVID", "CID", "链接"}
-		for i, h := range headers {
-			cell, _ := excelize.CoordinatesToCellName(i+1, 1)
-			// 单元格坐标由下标生成，不会非法；真正的落盘错误由结尾的 SaveAs 收口
-			_ = f.SetCellValue(sheetName, cell, h)
-		}
-
-		records, err := database.GetAllHistoryRecords(year)
+		// StreamWriter 边写边落临时文件：不再把整年记录读成 []map 再整份塞进内存工作簿。
+		sw, err := f.NewStreamWriter(sheetName)
 		if err != nil {
-			continue
+			errMsg = "创建工作表失败: " + err.Error()
+			return
 		}
-
-		for rowIdx, rec := range records {
-			row := rowIdx + 2
-			viewAt, _ := rec["view_at"].(int64)
-			t := time.Unix(viewAt, 0)
-			dateStr := t.Format("2006-01-02")
-			timeStr := t.Format("15:04:05")
-
-			title, _ := rec["title"].(string)
-			authorName, _ := rec["author_name"].(string)
-			tname, _ := rec["tname"].(string)
-			duration, _ := rec["duration"].(int64)
-			bvid, _ := rec["bvid"].(string)
-			cid, _ := rec["cid"].(int64)
-			link := "https://www.bilibili.com/video/" + bvid
-
-			values := []interface{}{dateStr, timeStr, title, authorName, tname, duration, bvid, cid, link}
-			for i, v := range values {
-				cell, _ := excelize.CoordinatesToCellName(i+1, row)
-				_ = f.SetCellValue(sheetName, cell, v)
+		if err := sw.SetRow("A1", []interface{}{"日期", "时间", "标题", "UP主", "分区", "时长(秒)", "BVID", "CID", "链接"}); err != nil {
+			errMsg = "写入Excel失败: " + err.Error()
+			return
+		}
+		rowIdx := 1
+		err = database.StreamHistoryRecords(year, func(rec database.HistoryExportRow) error {
+			t := time.Unix(rec.ViewAt, 0)
+			rowIdx++
+			cell, _ := excelize.CoordinatesToCellName(1, rowIdx)
+			if err := sw.SetRow(cell, []interface{}{
+				t.Format("2006-01-02"), t.Format("15:04:05"),
+				rec.Title, rec.AuthorName, rec.MainCategory, rec.Duration,
+				rec.Bvid, rec.Cid, "https://www.bilibili.com/video/" + rec.Bvid,
+			}); err != nil {
+				return err
 			}
 			totalRows++
+			return nil
+		})
+		if err != nil {
+			errMsg = "写入Excel失败: " + err.Error()
+			return
+		}
+		if err := sw.Flush(); err != nil {
+			errMsg = "写入Excel失败: " + err.Error()
+			return
 		}
 	}
 
@@ -1103,7 +1135,7 @@ func doExportToExcel(taskID string, years []int) {
 	})
 	resultMsg = string(resultBytes)
 
-	asyncExportFiles.Store(taskID, filePath)
+	storeExportFile(taskID, filePath)
 }
 
 func downloadExportFile(c *gin.Context) {
@@ -1119,7 +1151,13 @@ func downloadExportFile(c *gin.Context) {
 		return
 	}
 
-	filePath, _ := filePathVal.(string)
+	entry, ok := filePathVal.(exportFileEntry)
+	if !ok || time.Since(entry.created) > exportFileTTL {
+		asyncExportFiles.Delete(taskID)
+		c.JSON(http.StatusNotFound, models.ErrorResponse("文件不存在或已过期"))
+		return
+	}
+	filePath := entry.path
 	if _, err := os.Stat(filePath); os.IsNotExist(err) {
 		asyncExportFiles.Delete(taskID)
 		c.JSON(http.StatusNotFound, models.ErrorResponse("文件不存在或已过期"))
@@ -1129,6 +1167,9 @@ func downloadExportFile(c *gin.Context) {
 	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	c.Header("Content-Disposition", "attachment; filename=bilibili_history.xlsx")
 	c.File(filePath)
+	// 下载即清理：条目与临时文件都不再需要（响应已同步写完）。
+	asyncExportFiles.Delete(taskID)
+	_ = os.Remove(filePath)
 }
 
 func importFromMysql(c *gin.Context) {
@@ -1215,7 +1256,7 @@ func getCleanStatus(c *gin.Context) {
 
 func sendDailyReport(c *gin.Context) {
 	// 读取原始 body 用于调试
-	bodyBytes, _ := io.ReadAll(c.Request.Body)
+	bodyBytes, _ := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
 	c.Request.Body = io.NopCloser(strings.NewReader(string(bodyBytes)))
 	utils.LogInfo("收到 /log/send 请求: body=%s, content-type=%s", string(bodyBytes), c.GetHeader("Content-Type"))
 

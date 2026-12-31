@@ -17,6 +17,9 @@ import (
 	"bilibili-history-go/internal/utils"
 )
 
+// imageHTTPClient 复用连接池，图片批量下载不再每次新建 http.Client。
+var imageHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
 type ImageDownloadStatus struct {
 	IsRunning        bool   `json:"is_running"`
 	Status           string `json:"status"`
@@ -72,9 +75,7 @@ func DownloadImage(url, imageType, filename string) (string, error) {
 		return savePath, nil
 	}
 
-	client := &http.Client{
-		Timeout: 30 * time.Second,
-	}
+	client := imageHTTPClient
 
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
@@ -99,12 +100,18 @@ func DownloadImage(url, imageType, filename string) (string, error) {
 		return "", fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
-	data, err := io.ReadAll(resp.Body)
+	// 流式落盘：不再把整张图片读进内存再写文件。上限 32MB 防异常响应。
+	out, err := os.Create(savePath)
 	if err != nil {
+		return "", fmt.Errorf("write file error: %w", err)
+	}
+	if _, err := io.Copy(out, io.LimitReader(resp.Body, 32<<20)); err != nil {
+		out.Close()
+		_ = os.Remove(savePath)
 		return "", fmt.Errorf("read body error: %w", err)
 	}
-
-	if err := os.WriteFile(savePath, data, 0644); err != nil {
+	if err := out.Close(); err != nil {
+		_ = os.Remove(savePath)
 		return "", fmt.Errorf("write file error: %w", err)
 	}
 
@@ -177,8 +184,47 @@ func StartFullImageDownload(year *int, useSessdata bool) {
 
 		utils.LogWarning("[图片下载] 可用年份: %v", years)
 
-		totalTasks := 0
-		allTasks := []ImageDownloadTask{}
+		// 边扫描边投递：不再把所有任务先攒进切片再逐个起 goroutine。
+		concurrency := 5
+		sem := make(chan struct{}, concurrency)
+		var wg sync.WaitGroup
+		var downloadCount int32
+		var totalTasks atomic.Int64
+
+		submit := func(t ImageDownloadTask) {
+			if isImageDownloadStopped() {
+				return
+			}
+			totalTasks.Add(1)
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(t ImageDownloadTask) {
+				defer wg.Done()
+				defer func() { <-sem }()
+
+				if isImageDownloadStopped() {
+					return
+				}
+
+				_, err := DownloadImage(t.URL, t.ImageType, t.Filename)
+
+				s := GetImageDownloadStatus()
+				if err != nil {
+					s.FailedImages++
+					if s.FailedImages <= 5 {
+						utils.LogWarning("[图片下载] 下载失败: %s -> %v", t.URL, err)
+					}
+				} else {
+					s.DownloadedImages++
+				}
+				count := atomic.AddInt32(&downloadCount, 1)
+				if count%500 == 0 {
+					s.TotalImages = int(totalTasks.Load())
+					utils.LogWarning("[图片下载] 进度: %d/%d (成功:%d 失败:%d)", count, s.TotalImages, s.DownloadedImages, s.FailedImages)
+				}
+				setImageDownloadStatus(s)
+			}(t)
+		}
 
 		for _, y := range years {
 			if isImageDownloadStopped() {
@@ -223,13 +269,12 @@ func StartFullImageDownload(year *int, useSessdata bool) {
 					}
 					subDir := hashStr[:2]
 					saveDir := fmt.Sprintf("covers/%d/%s", y, subDir)
-					allTasks = append(allTasks, ImageDownloadTask{
+					submit(ImageDownloadTask{
 						URL:       cover,
 						ImageType: saveDir,
 						Filename:  hashStr + ext,
 						Year:      y,
 					})
-					totalTasks++
 				}
 
 				if authorFace != "" {
@@ -241,67 +286,27 @@ func StartFullImageDownload(year *int, useSessdata bool) {
 					}
 					subDir := hashStr[:2]
 					saveDir := fmt.Sprintf("avatars/%d/%s", y, subDir)
-					allTasks = append(allTasks, ImageDownloadTask{
+					submit(ImageDownloadTask{
 						URL:       authorFace,
 						ImageType: saveDir,
 						Filename:  hashStr + ext,
 						Year:      y,
 					})
-					totalTasks++
 				}
 			}
 			rows.Close()
-			utils.LogWarning("[图片下载] 年份 %d: 累计任务数 %d", y, totalTasks)
+			utils.LogWarning("[图片下载] 年份 %d: 累计任务数 %d", y, totalTasks.Load())
 		}
 
-		utils.LogWarning("[图片下载] 总任务数: %d", totalTasks)
+		total := int(totalTasks.Load())
+		utils.LogWarning("[图片下载] 总任务数: %d", total)
 
 		status = GetImageDownloadStatus()
-		status.TotalImages = totalTasks
+		status.TotalImages = total
 		setImageDownloadStatus(status)
 
-		if totalTasks == 0 {
+		if total == 0 {
 			return
-		}
-
-		concurrency := 5
-		sem := make(chan struct{}, concurrency)
-		var wg sync.WaitGroup
-
-		var downloadCount int32
-		for _, task := range allTasks {
-			if isImageDownloadStopped() {
-				break
-			}
-
-			wg.Add(1)
-			sem <- struct{}{}
-
-			go func(t ImageDownloadTask) {
-				defer wg.Done()
-				defer func() { <-sem }()
-
-				if isImageDownloadStopped() {
-					return
-				}
-
-				_, err := DownloadImage(t.URL, t.ImageType, t.Filename)
-
-				s := GetImageDownloadStatus()
-				if err != nil {
-					s.FailedImages++
-					if s.FailedImages <= 5 {
-						utils.LogWarning("[图片下载] 下载失败: %s -> %v", t.URL, err)
-					}
-				} else {
-					s.DownloadedImages++
-				}
-				count := atomic.AddInt32(&downloadCount, 1)
-				if count%500 == 0 {
-					utils.LogWarning("[图片下载] 进度: %d/%d (成功:%d 失败:%d)", downloadCount, totalTasks, s.DownloadedImages, s.FailedImages)
-				}
-				setImageDownloadStatus(s)
-			}(task)
 		}
 
 		wg.Wait()

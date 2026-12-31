@@ -26,6 +26,11 @@ import (
 	"github.com/Felix2yu/liuying-engine/c"
 )
 
+// sharedHTTPClient 复用连接池，避免每次翻页新建 http.Client。
+var sharedHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
+const maxAPIResponseBytes = 16 << 20
+
 // 产物命名交给 liuying-engine 的路径模板：UP 主子目录 + 标题带 BV 号。
 // BV 留在文件名里，库列表才能按 BV 关联本地历史中的封面与作者。
 const subpathTemplate = "{owner_uname}/{title}_{bv}"
@@ -1165,14 +1170,13 @@ func GetUserVideos(mid string, pn, ps int) ([]map[string]string, int, error) {
 		req.Header.Set("Cookie", cookie)
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := sharedHTTPClient.Do(req)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes))
 	if err != nil {
 		return nil, 0, err
 	}

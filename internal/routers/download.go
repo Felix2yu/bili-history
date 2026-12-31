@@ -2,6 +2,7 @@ package routers
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -371,6 +372,7 @@ type sseEmitter struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	prefix string
+	buf    bytes.Buffer // 复用帧缓冲，避免每个事件重复分配
 }
 
 func newSSEEmitter(c *gin.Context, prefix string) (*sseEmitter, bool) {
@@ -396,7 +398,12 @@ func (e *sseEmitter) Event(ev services.DownloadEvent) {
 	if err != nil {
 		return
 	}
-	if _, err := fmt.Fprintf(e.w, "data: %s\n\n", body); err != nil {
+	e.buf.Reset()
+	e.buf.Grow(len(body) + 8)
+	e.buf.WriteString("data: ")
+	e.buf.Write(body)
+	e.buf.WriteString("\n\n")
+	if _, err := e.w.Write(e.buf.Bytes()); err != nil {
 		e.cancel()
 		return
 	}
@@ -418,7 +425,12 @@ func (e *sseEmitter) Finish(err error) {
 		done.Text = err.Error()
 	}
 	body, _ := json.Marshal(done)
-	fmt.Fprintf(e.w, "data: %s\n\n", body)
+	e.buf.Reset()
+	e.buf.Grow(len(body) + 8)
+	e.buf.WriteString("data: ")
+	e.buf.Write(body)
+	e.buf.WriteString("\n\n")
+	_, _ = e.w.Write(e.buf.Bytes())
 	e.flush.Flush()
 }
 

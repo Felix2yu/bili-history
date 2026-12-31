@@ -16,6 +16,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// passportHTTPClient 复用连接池，登录/扫码接口不再每次新建 http.Client。
+var passportHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 func RegisterLoginRoutes(r *gin.RouterGroup) {
 	login := r.Group("/login")
 	{
@@ -50,7 +53,7 @@ func generateQRCode(c *gin.Context) {
 
 	req.Header.Set("User-Agent", userAgent)
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := passportHTTPClient
 	resp, err := client.Do(req)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse("网络请求失败: "+err.Error()))
@@ -58,7 +61,7 @@ func generateQRCode(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse("读取响应失败: "+err.Error()))
 		return
@@ -123,7 +126,7 @@ func pollScanStatus(c *gin.Context) {
 	req.URL.RawQuery = q.Encode()
 	req.Header.Set("User-Agent", userAgent)
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := passportHTTPClient
 	resp, err := client.Do(req)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse("网络请求失败: "+err.Error()))
@@ -131,7 +134,7 @@ func pollScanStatus(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse("读取响应失败: "+err.Error()))
 		return
@@ -264,7 +267,7 @@ func checkLoginStatus(c *gin.Context) {
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Cookie", fmt.Sprintf("SESSDATA=%s", cfg.SESSDATA))
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := passportHTTPClient
 	resp, err := client.Do(req)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse("网络请求失败: "+err.Error()))
@@ -272,7 +275,7 @@ func checkLoginStatus(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse("读取响应失败: "+err.Error()))
 		return
@@ -319,7 +322,7 @@ func checkAndNotify(c *gin.Context) {
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Cookie", fmt.Sprintf("SESSDATA=%s", cfg.SESSDATA))
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := passportHTTPClient
 	resp, err := client.Do(req)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse("网络请求失败: "+err.Error()))
@@ -327,7 +330,7 @@ func checkAndNotify(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse("读取响应失败: "+err.Error()))
 		return

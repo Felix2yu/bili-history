@@ -1214,6 +1214,48 @@ func GetDeletedStatus(bvids []string) map[string]bool {
 	return result
 }
 
+// HistoryExportRow 是导出链路需要的扁平行结构：字段编译期固定，避免整表
+// 组装成 []map[string]interface{} 造成每行大量接口值与 map 分配。
+type HistoryExportRow struct {
+	ViewAt       int64
+	Title        string
+	AuthorName   string
+	MainCategory string
+	Duration     int64
+	Bvid         string
+	Cid          int64
+}
+
+// StreamHistoryRecords 逐行回调指定年份的历史记录（按观看时间倒序），供导出任务流式消费。
+// 表不存在时直接返回 nil（与 GetAllHistoryRecords 的语义一致）。
+func StreamHistoryRecords(year int, fn func(HistoryExportRow) error) error {
+	db := GetSQLiteDB()
+	conn := db.GetDB()
+	if conn == nil {
+		return fmt.Errorf("database not initialized")
+	}
+	tableName := fmt.Sprintf("bilibili_history_%d", year)
+	if exists, _ := db.TableExists(tableName); !exists {
+		return nil
+	}
+	query := fmt.Sprintf("SELECT COALESCE(view_at, 0), COALESCE(title, ''), COALESCE(author_name, ''), COALESCE(main_category, ''), COALESCE(duration, 0), COALESCE(bvid, ''), COALESCE(cid, 0) FROM %s ORDER BY view_at DESC", tableName)
+	rows, err := conn.Query(query)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r HistoryExportRow
+		if err := rows.Scan(&r.ViewAt, &r.Title, &r.AuthorName, &r.MainCategory, &r.Duration, &r.Bvid, &r.Cid); err != nil {
+			continue
+		}
+		if err := fn(r); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 // GetAllHistoryRecords returns all records from a specific year's history table.
 func GetAllHistoryRecords(year int) ([]map[string]interface{}, error) {
 	db := GetSQLiteDB()

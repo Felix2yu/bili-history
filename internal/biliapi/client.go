@@ -215,15 +215,20 @@ func generateBuvid3() string {
 		time.Now().UnixNano()%0x100000000000)
 }
 
+// sharedHTTPClient 供所有 API Client 复用同一个 Transport/连接池，
+// 避免每次 NewClient 新建 client 导致连接无法复用、旧 Transport 残留连接。
+// maxAPIResponseBytes B 站 API 响应体的读取上限，防止异常响应把内存撑爆。
+const maxAPIResponseBytes = 16 << 20
+
+var sharedHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
 func NewClient(sessdata string) *Client {
 	buvid3 := generateBuvid3()
 	return &Client{
 		SESSDATA:  sessdata,
 		Buvid3:    buvid3,
 		UserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-		client: &http.Client{
-			Timeout: 30 * time.Second,
-		},
+		client:    sharedHTTPClient,
 	}
 }
 
@@ -385,7 +390,7 @@ func (c *Client) Get(urlStr string, params map[string]string) ([]byte, error) {
 		reader = gz
 	}
 
-	body, err := io.ReadAll(reader)
+	body, err := io.ReadAll(io.LimitReader(reader, maxAPIResponseBytes))
 	if err != nil {
 		return nil, fmt.Errorf("read body error: %w", err)
 	}
@@ -438,7 +443,7 @@ func (c *Client) GetWithDm(urlStr string, params map[string]string) ([]byte, err
 		reader = gz
 	}
 
-	body, err := io.ReadAll(reader)
+	body, err := io.ReadAll(io.LimitReader(reader, maxAPIResponseBytes))
 	if err != nil {
 		return nil, fmt.Errorf("read body error: %w", err)
 	}
@@ -603,7 +608,7 @@ func (c *Client) PostForm(urlStr string, form url.Values) ([]byte, error) {
 		reader = gz
 	}
 
-	respBody, err := io.ReadAll(reader)
+	respBody, err := io.ReadAll(io.LimitReader(reader, maxAPIResponseBytes))
 	if err != nil {
 		return nil, fmt.Errorf("read body error: %w", err)
 	}

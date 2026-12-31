@@ -80,6 +80,10 @@ type Scheduler struct {
 	wg          sync.WaitGroup
 	serverPort  int
 	taskTimeout time.Duration
+	clientOnce  sync.Once
+	httpClient  *http.Client
+	execOnce    sync.Once
+	execSem     chan struct{}
 }
 
 var (
@@ -438,8 +442,23 @@ func (s *Scheduler) checkAndRunTasks() {
 	s.mu.RUnlock()
 
 	for _, task := range candidates {
-		go s.executeTask(task.ID, true)
+		s.dispatchTask(task.ID)
 	}
+}
+
+// maxConcurrentTasks 调度任务同时执行上限，防止任务高峰时无界起 goroutine 与连接。
+const maxConcurrentTasks = 8
+
+// dispatchTask 在并发上限内异步执行任务；超出上限的任务排队等待槽位。
+func (s *Scheduler) dispatchTask(taskID string) {
+	s.execOnce.Do(func() {
+		s.execSem = make(chan struct{}, maxConcurrentTasks)
+	})
+	go func() {
+		s.execSem <- struct{}{}
+		defer func() { <-s.execSem }()
+		s.executeTask(taskID, true)
+	}()
 }
 
 // shouldRun evaluates a 5-field cron expression against the current time.
@@ -637,13 +656,13 @@ func normalizeEndpointPath(endpoint string) string {
 }
 
 func (s *Scheduler) doRequest(req *http.Request) (string, error) {
-	client := &http.Client{Timeout: s.taskTimeout}
-	resp, err := client.Do(req)
+	s.clientOnce.Do(func() { s.httpClient = &http.Client{Timeout: s.taskTimeout} })
+	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	bodyStr := string(respBody)
 	if resp.StatusCode >= 400 {
 		return bodyStr, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(bodyStr, 200))
@@ -949,7 +968,7 @@ func (s *Scheduler) RunTask(taskID string) error {
 	if task.Running {
 		return fmt.Errorf("task is already running")
 	}
-	go s.executeTask(taskID, true)
+	s.dispatchTask(taskID)
 	return nil
 }
 

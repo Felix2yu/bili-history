@@ -9,9 +9,15 @@
 # tar：19 条 GHSA 只在 tar 8 修复；经 @vercel/nft > @mapbox/node-pre-gyp 间接引入。
 # tar 8 移除了 Node stream API，而 node-pre-gyp 2.0.3 仍用旧 API，
 # 升级后必须验证依赖安装与 Nuxt generate 全链路。
+# node-forge <1.5.0：多提权/原型污染公告，经 listhen > node-forge 引入。
+# ws <8.23.4：拒绝服务公告，经 @nuxt/devtools > ws 引入。
+# js-yaml <4.3.3：原型污染（GHSA-2xrw-5p2q-h55j），经 @apidevtools/json-schema-ref-parser 引入。
 overrides:
   minimatch: ^11.0.10
   tar: ^8.0.2
+  node-forge@>=1.4.0 <1.5.0: ^1.5.0
+  ws@>=8.0.0 <8.23.4: ^8.23.4
+  js-yaml@>=4.0.0 <4.3.3: ^4.3.3
 
 packages:
   - '.'

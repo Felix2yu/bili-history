@@ -312,7 +312,7 @@ func StartFullImageDownload(year *int, useSessdata bool) {
 		wg.Wait()
 
 		finalStatus := GetImageDownloadStatus()
-		utils.LogWarning("[图片下载] 下载完成: 成功=%d 失败=%d 总计=%d", finalStatus.DownloadedImages, finalStatus.FailedImages, totalTasks)
+		utils.LogWarning("[图片下载] 下载完成: 成功=%d 失败=%d 总计=%d", finalStatus.DownloadedImages, finalStatus.FailedImages, total)
 	}()
 }
 

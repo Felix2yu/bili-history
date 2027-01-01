@@ -34,14 +34,68 @@ jobs:
       # 重构 liuying-engine 期间这里是唯一的回归防线：不加进来，改坏下载链路 CI 仍然全绿。
       test-packages: ./internal/config/... ./internal/utils/... ./internal/models/... ./internal/database/... ./internal/backup/... ./internal/services/... ./internal/routers/...
       web-dir: web
-      # lint 纳入 CI：本仓 lint = eslint .，实测 exit=0（0 problems）。
-      # 只有构建侧被验证过是不够的 —— typescript-eslint 对 TS 7 是加载期硬失败。
-      web-lint-command: pnpm run lint
-      # Nuxt 用 generate 而非 build，产物落在 .output/public
-      web-build-command: pnpm run generate
-      frontend-stage-command: |
-        rm -rf internal/web/dist
-        cp -r web/.output/public internal/web/dist
+      # lint + 类型检查纳入 CI：lint = prettier --check + eslint --max-warnings=0；
+      # typecheck = svelte-kit sync && svelte-check --threshold warning（警告即红）。
+      web-lint-command: pnpm run lint && pnpm run typecheck
+      # SvelteKit adapter 直出 internal/web/dist，无需 stage 拷贝
+      web-build-command: pnpm run build
+
+  # 端到端冒烟不进公共 workflow：构建出的单二进制里跑真实 Chromium，走一遍主流程，
+  # 并硬性要求「无控制台错误 / 无未捕获异常」。脚本见 scripts/ui-smoke.mjs 与 pwa-smoke.mjs。
+  smoke:
+    runs-on: ubuntu-26.04
+    needs: test
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: 构建（前端 + 二进制）
+        run: make build
+
+      - name: 缓存 Playwright 浏览器
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
+
+      - name: 安装 Chromium
+        run: pnpm exec playwright-core install --with-deps chromium
+        working-directory: web
+
+      - name: 浏览器 UI 冒烟
+        run: node scripts/ui-smoke.mjs
+        env:
+          SHOT_DIR: ${{ github.workspace }}/screenshots
+
+      - name: PWA 与离线冒烟
+        run: node scripts/pwa-smoke.mjs
+        env:
+          SHOT_DIR: ${{ github.workspace }}/screenshots
+
+      # 失败时截图是排查的主要线索，所以无论如何都传
+      - name: 上传 UI 截图
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-screenshots
+          path: screenshots/
+          if-no-files-found: ignore
 
   image:
     needs: test
@@ -57,10 +111,7 @@ jobs:
       # SQLite 已换为纯 Go 驱动（modernc.org/sqlite），无需 cgo、可交叉编译；
       # database/driver_purego_test.go 守卫这一点
       web-dir: web
-      web-build-command: pnpm run generate
-      frontend-stage-command: |
-        rm -rf internal/web/dist
-        cp -r web/.output/public internal/web/dist
+      web-build-command: pnpm run build
 
   release:
     if: github.event_name == 'release'
@@ -72,7 +123,4 @@ jobs:
       main-package: ./cmd/bili-history
       binary-name: bili-history
       web-dir: web
-      web-build-command: pnpm run generate
-      frontend-stage-command: |
-        rm -rf internal/web/dist
-        cp -r web/.output/public internal/web/dist
+      web-build-command: pnpm run build

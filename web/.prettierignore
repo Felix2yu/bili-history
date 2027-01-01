@@ -1,6 +1,8 @@
-.output/
-.nuxt/
 dist/
 node_modules/
 # lockfile is managed by pnpm; prettier reformatting must not touch it
 pnpm-lock.yaml
+.svelte-kit/
+.svelte-check/
+# 由 .github/scripts/sync-web-preset.py 逐字节同步的只读传输层副本，不要在本仓格式化
+utils/http-client.ts

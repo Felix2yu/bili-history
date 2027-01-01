@@ -99,7 +99,7 @@ Bilibili 观看历史记录管理与分析工具
 
 | 层级 | 技术 |
 |------|------|
-| 前端 | Nuxt 3 (SSG 静态化) + Vue 3 + Vant 4 + Tailwind CSS + ECharts |
+| 前端 | Svelte 5（SvelteKit 3 静态 SPA）+ Tailwind CSS 4 + ECharts |
 | 后端 | Go + Gin + SQLite |
 | 部署 | Docker 单容器 (前后端一体) + docker-compose |
 
@@ -118,19 +118,28 @@ docker compose up -d
 #### 后端
 
 ```bash
-cd backend
-go run ./cmd/main.go
+go run ./cmd/bili-history
 ```
 
 #### 前端
 
 ```bash
-cd frontend
+cd web
 pnpm install
 pnpm dev
 ```
 
 > 开发模式下前端默认通过代理将 `/api` 请求转发到后端 `localhost:8899`
+
+#### 冒烟测试
+
+```bash
+make build
+node scripts/ui-smoke.mjs
+node scripts/pwa-smoke.mjs
+```
+
+> 两条脚本都用真实 Chromium 打开构建产物：`ui-smoke.mjs` 覆盖未登录首页、各功能页空态、分析页与设置页交互、路由重定向，并要求控制台零报错；`pwa-smoke.mjs` 覆盖可安装性（manifest / 图标 / Service Worker）、断网外壳与深链回落。
 
 环境变量统一使用 `BILI_HISTORY_` 前缀：`BILI_HISTORY_SESSDATA`、`BILI_HISTORY_BILI_JCT`、
 `BILI_HISTORY_DEDE_USER_ID`、`BILI_HISTORY_DEDE_USER_ID_CKMD5`、`BILI_HISTORY_API_TOKEN`、
@@ -153,11 +162,9 @@ bili-history/
 │   ├── services/        # 业务逻辑
 │   ├── utils/           # 工具函数
 │   └── web/             # 前端产物嵌入 (go:embed)
-├── web/                 # Nuxt 3 (SSG) + Vue 3 前端
-│   ├── components/      # Vue 组件
-│   ├── pages/           # Nuxt 路由页面
-│   ├── utils/           # 工具函数
-│   └── stores/          # Pinia 状态管理
+├── web/                 # SvelteKit 3 + Svelte 5 前端（纯 SPA，产物直落 internal/web/dist）
+│   ├── src/             # Svelte 源码（app.html / routes / components / lib / stores / utils）
+│   └── static/          # 静态资源（图标、PWA 图标、离线页）
 ├── Dockerfile           # CI 运行时镜像（二进制预编译拼装）
 ├── docker-compose.yml
 ├── LICENSE              # MIT 许可证
@@ -169,7 +176,7 @@ bili-history/
 
 ### 单容器架构（前后端一体）
 
-项目采用单容器部署，前端通过 Nuxt SSG 静态化后由 Go 后端直接提供服务：
+项目采用单容器部署，前端通过 SvelteKit 静态构建后由 Go 后端直接提供服务：
 
 ```
 浏览器 → Go Gin (单端口 8899)
@@ -180,10 +187,10 @@ bili-history/
 ```
 
 **核心设计：**
-- **前端 SSG 静态化**：Nuxt 3 `ssr: false`，构建产出纯静态 HTML/CSS/JS
+- **前端静态构建**：SvelteKit 3 + adapter-static，构建产出纯静态 HTML/CSS/JS，直落 `internal/web/dist`
 - **Go embed 嵌入**：前端产物通过 `//go:embed` 嵌入 Go 二进制，无需额外文件服务
 - **单端口统一入口**：页面访问与 API 调用同源，无需配置 CORS 或 API 服务器地址
-- **SPA 路由回退**：所有非 API/MCP 路径均返回 `index.html`，由 Vue Router 处理前端路由
+- **SPA 路由回退**：所有非 API/MCP 路径均返回 `index.html`，由 SvelteKit 文件路由处理前端路由
 
 ### 图片懒加载
 

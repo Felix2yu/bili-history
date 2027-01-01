@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#1e293b" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="拾帧集" />
+    <meta name="description" content="拾起每帧画面，珍藏B站回忆" />
+    <meta property="og:title" content="拾帧集" />
+    <meta property="og:description" content="拾起每帧画面，珍藏B站回忆" />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/icons/icon-512.png" />
+    <link rel="icon" href="%sveltekit.assets%/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" type="image/svg+xml" href="%sveltekit.assets%/favicon.svg" />
+    <link
+      rel="icon"
+      type="image/png"
+      href="%sveltekit.assets%/icons/icon-192.png"
+      sizes="192x192"
+    />
+    <link
+      rel="apple-touch-icon"
+      href="%sveltekit.assets%/icons/apple-touch-icon.png"
+      sizes="180x180"
+    />
+    <link rel="mask-icon" href="%sveltekit.assets%/logo.svg" color="#fb7299" />
+    <link rel="manifest" href="%sveltekit.assets%/manifest.webmanifest" />
+    <title>拾帧集</title>
+    <script>
+      // 首屏三段式引导（内联脚本，先于 bundle 执行）：
+      // darkMode → html.dark、themeColor → data-theme、fontSize → 根字号。
+      // bundle 到得晚，不在此处设置，浅色/自定义主题访客会先看到一帧错误主题。
+      (function () {
+        try {
+          var s = localStorage.getItem('darkMode');
+          var d = s
+            ? s === 'dark' ||
+              (s === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+            : window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (d) document.documentElement.classList.add('dark');
+          var t = localStorage.getItem('themeColor');
+          if (t) document.documentElement.setAttribute('data-theme', t);
+          var f = localStorage.getItem('fontSize');
+          var fs = { small: '14px', default: '16px', large: '18px' };
+          if (f && fs[f]) document.documentElement.style.fontSize = fs[f];
+        } catch (e) {
+          /* no storage: 跟随默认 */
+        }
+      })();
+    </script>
+    %sveltekit.head%
+  </head>
+  <body>
+    <!-- display:contents 让包裹层不生成盒子，百分比高度直接落到页面根节点；
+         id=root 是 styles 高度链的落点，不能去掉。 -->
+    <div id="root" style="display: contents">%sveltekit.body%</div>
+  </body>
+</html>

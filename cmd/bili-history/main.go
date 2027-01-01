@@ -319,7 +319,7 @@ func registerFrontendRoutes(r *gin.Engine, distFS fs.FS) {
 			return
 		}
 
-		if strings.HasPrefix(path, "/_nuxt/") ||
+		if strings.HasPrefix(path, "/_app/") ||
 			strings.HasPrefix(path, "/icons/") ||
 			strings.Contains(path, ".") {
 			fileServer.ServeHTTP(c.Writer, c.Request)

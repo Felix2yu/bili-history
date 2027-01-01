@@ -336,13 +336,19 @@ func AnalyzeHistory(year int) (*AnalysisResult, error) {
 			}
 		}
 		total := short + mid + long
+		var shortRatio, midRatio, longRatio float64
+		if total > 0 {
+			shortRatio = float64(short) / float64(total)
+			midRatio = float64(mid) / float64(total)
+			longRatio = float64(long) / float64(total)
+		}
 		result.DurationPreference = DurationPreference{
 			Short:      short,
 			Mid:        mid,
 			Long:       long,
-			ShortRatio: float64(short) / float64(total),
-			MidRatio:   float64(mid) / float64(total),
-			LongRatio:  float64(long) / float64(total),
+			ShortRatio: shortRatio,
+			MidRatio:   midRatio,
+			LongRatio:  longRatio,
 		}
 	}
 

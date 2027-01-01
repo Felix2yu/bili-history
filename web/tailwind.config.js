@@ -1,16 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: [
-    './components/**/*.{vue,js,ts}',
-    './layouts/**/*.vue',
-    './pages/**/*.vue',
-    './composables/**/*.{js,ts}',
-    './plugins/**/*.{js,ts}',
-    './utils/**/*.{js,ts}',
-    './src/**/*.{vue,js,ts}',
-    './app.vue',
-    './error.vue'
-  ],
+  content: ['./src/**/*.{svelte,js,ts}', './src/app.html'],
   theme: {
     extend: {
       colors: {

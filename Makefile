@@ -7,12 +7,10 @@
 BIN  := bin/bili-history
 MAIN := ./cmd/bili-history
 
-## 产出 $(BIN)。Nuxt 用 generate（产物落 web/.output/public），再摆进 internal/web/dist
+## 产出 $(BIN)。SvelteKit adapter 直接把产物写进 internal/web/dist（go:embed 位），
+## 不再经 web/.output 中转拷贝；.gitkeep 是 go:embed 的占位，构建后补回。
 build:
-	cd web && pnpm install --frozen-lockfile && pnpm run generate
-	rm -rf internal/web/dist
-	mkdir -p internal/web/dist
-	cp -R web/.output/public/. internal/web/dist/
+	cd web && pnpm install --frozen-lockfile && pnpm run build
 	@touch internal/web/dist/.gitkeep
 	mkdir -p bin
 	go build -trimpath -ldflags "-s -w" -o $(BIN) $(MAIN)
@@ -28,6 +26,7 @@ test:
 
 lint:
 	go vet ./...
+	cd web && pnpm run typecheck
 
 lint-strict: lint
 	@if command -v golangci-lint >/dev/null 2>&1; then golangci-lint run; else echo "  （未安装 golangci-lint，跳过）"; fi
@@ -39,4 +38,4 @@ docker: build
 	docker build -t bili-history:dev .
 
 clean:
-	rm -rf bin web/.output web/.nuxt internal/web/dist/*
+	rm -rf bin web/dist web/.svelte-kit internal/web/dist/*
